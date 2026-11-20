@@ -36,12 +36,113 @@ function fechaNotasEtapa(etapa) {
   return formatearFecha(etapa.fecha || etapa.fecha_completado)
 }
 
+const tipoActuacion = {
+  actuacion: 'Actuación',
+  audiencia: 'Audiencia',
+  notificacion: 'Notificación',
+  decision: 'Decisión',
+  otro: 'Actuación',
+}
+
+const estadoEtapaLabel = {
+  pendiente: 'Pendiente',
+  en_proceso: 'En curso',
+  completado: 'Completada',
+  omitido: 'Omitida',
+}
+
+function seleccionInicialEtapas(lista) {
+  return Object.fromEntries(
+    lista
+      .filter((e) => e.estado === 'completado' || e.estado === 'en_proceso')
+      .map((e) => [e.id, true])
+  )
+}
+
+function frasesSituacionDe(casoData, etapasLista, tareasLista) {
+  const map = {}
+  tareasLista.forEach((t) => {
+    if (!t.stage_id) return
+    if (!map[t.stage_id]) map[t.stage_id] = []
+    map[t.stage_id].push(t)
+  })
+  const completadas = etapasLista.filter((e) => e.estado === 'completado')
+  const enCurso = etapasLista.find((e) => e.estado === 'en_proceso')
+  const tareasEtapaActual = enCurso ? (map[enCurso.id] || []) : []
+  const tareaActual = tareasEtapaActual.find((t) => !t.completado)
+    || (tareasEtapaActual.length ? tareasEtapaActual[tareasEtapaActual.length - 1] : null)
+
+  const cerrado = ['cerrado', 'ganado', 'perdido'].includes(casoData?.status)
+  const estado = cerrado
+    ? (casoData.status === 'ganado'
+      ? 'El proceso culminó con resultado favorable.'
+      : 'El proceso se encuentra cerrado.')
+    : 'El proceso se encuentra en trámite.'
+
+  let etapa = null
+  if (enCurso) etapa = `Etapa actual: ${enCurso.nombre}.`
+  else if (completadas.length) etapa = `Última etapa culminada: ${completadas[completadas.length - 1].nombre}.`
+
+  let tarea = null
+  if (enCurso && tareaActual) tarea = `Tarea en curso: ${tareaActual.titulo}.`
+  else if (completadas.length) {
+    const lista = map[completadas[completadas.length - 1].id] || []
+    const ultimaTarea = lista[lista.length - 1]
+    if (ultimaTarea) tarea = `Última tarea: ${ultimaTarea.titulo}.`
+  }
+
+  return { estado, etapa, tarea }
+}
+
+const colorEstadoEtapa = {
+  pendiente: '#b2bec3',
+  en_proceso: '#c9a84c',
+  completado: '#00b894',
+  omitido: '#636e72',
+}
+
+function candidatosGestion(eventos, tareas, etapas) {
+  const nombreEtapa = {}
+  etapas.forEach((e) => { nombreEtapa[e.id] = e.nombre })
+
+  const items = []
+  eventos.forEach((e) => {
+    const titulo = (e.descripcion || '').trim()
+    if (!titulo || !e.creado_en) return
+    items.push({
+      id: `evt-${e.id}`,
+      fecha: e.creado_en,
+      titulo,
+      detalle: tipoActuacion[e.tipo] || 'Actuación',
+    })
+  })
+
+  tareas.forEach((t) => {
+    if (!t.completado) return
+    const titulo = (t.titulo || '').trim()
+    const fecha = t.fecha_completado || t.creado_en
+    if (!titulo || !fecha) return
+    const etapa = t.stage_id ? nombreEtapa[t.stage_id] : null
+    items.push({
+      id: `task-${t.id}`,
+      fecha,
+      titulo,
+      detalle: etapa ? `Tarea · ${etapa}` : 'Tarea',
+    })
+  })
+
+  return items
+    .sort((a, b) => new Date(b.fecha) - new Date(a.fecha))
+    .slice(0, 4)
+}
+
 export default function InformeCliente({ casoId, onClose }) {
   const [caso, setCaso] = useState(null)
   const [etapas, setEtapas] = useState([])
   const [tareas, setTareas] = useState([])
   const [actuaciones, setActuaciones] = useState([])
   const [proximaAudiencia, setProximaAudiencia] = useState(null)
+  const [opciones, setOpciones] = useState(null)
   const [loading, setLoading] = useState(true)
   const [generandoPdf, setGenerandoPdf] = useState(false)
 
@@ -82,8 +183,7 @@ export default function InformeCliente({ casoId, onClose }) {
         .from('events')
         .select('id, descripcion, tipo, creado_en')
         .eq('case_id', casoId)
-        .order('creado_en', { ascending: false })
-        .limit(6),
+        .order('creado_en', { ascending: false }),
       supabase
         .from('audiencias')
         .select('id, titulo, fecha_hora, lugar, estado')
@@ -94,11 +194,36 @@ export default function InformeCliente({ casoId, onClose }) {
         .limit(1),
     ])
 
+    const etapasLista = etapasData || []
+    const tareasLista = tareasData || []
+    const eventosLista = eventosData || []
+    const audiencia = auds?.[0] || null
+    const gestionesIni = candidatosGestion(eventosLista, tareasLista, etapasLista)
+    const frasesIni = frasesSituacionDe(casoData, etapasLista, tareasLista)
+
     setCaso(casoData)
-    setEtapas(etapasData || [])
-    setTareas(tareasData || [])
-    setActuaciones(eventosData || [])
-    setProximaAudiencia(auds?.[0] || null)
+    setEtapas(etapasLista)
+    setTareas(tareasLista)
+    setActuaciones(eventosLista)
+    setProximaAudiencia(audiencia)
+    setOpciones({
+      descripcion: !!(casoData?.descripcion || '').trim(),
+      situacion: true,
+      situacionPartes: {
+        estado: true,
+        etapa: !!frasesIni.etapa,
+        tarea: !!frasesIni.tarea,
+      },
+      avance: true,
+      etapas: etapasLista.length > 0,
+      etapasIds: seleccionInicialEtapas(etapasLista),
+      ultimaGestion: gestionesIni.length > 0,
+      gestionId: gestionesIni[0]?.id || null,
+      actuaciones: eventosLista.length > 0,
+      actuacionesIds: Object.fromEntries(eventosLista.slice(0, 6).map((e) => [e.id, true])),
+      mostrarListaActuaciones: false,
+      audiencia: !!audiencia,
+    })
     setLoading(false)
   }
 
@@ -152,7 +277,32 @@ export default function InformeCliente({ casoId, onClose }) {
     return { completadas, enCurso, progreso, situacion, tareaActual }
   }, [etapas, caso?.status, tareasPorEtapa])
 
-  if (loading) {
+  const frasesSituacion = useMemo(
+    () => frasesSituacionDe(caso, etapas, tareas),
+    [caso, etapas, tareas]
+  )
+
+  const gestiones = useMemo(
+    () => candidatosGestion(actuaciones, tareas, etapas),
+    [actuaciones, tareas, etapas]
+  )
+
+  const gestionSeleccionada = useMemo(() => {
+    if (!gestiones.length) return null
+    return gestiones.find((g) => g.id === opciones?.gestionId) || gestiones[0]
+  }, [gestiones, opciones?.gestionId])
+
+  const etapasInforme = useMemo(() => {
+    if (!opciones?.etapas) return []
+    return etapas.filter((e) => opciones.etapasIds?.[e.id])
+  }, [etapas, opciones])
+
+  const actuacionesVisibles = useMemo(() => {
+    if (!opciones?.actuaciones) return []
+    return actuaciones.filter((a) => opciones.actuacionesIds?.[a.id])
+  }, [actuaciones, opciones])
+
+  if (loading || !opciones) {
     return (
       <div style={styles.overlay}>
         <div style={styles.modal}>
@@ -213,7 +363,7 @@ export default function InformeCliente({ casoId, onClose }) {
           image: { type: 'jpeg', quality: 0.98 },
           html2canvas: { scale: 2, useCORS: true, logging: false, backgroundColor: '#ffffff' },
           jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
-          pagebreak: { mode: ['css', 'legacy'], avoid: ['.timeline-item-print', '.bloque-print', '.act-row-print', '.aud-box-print'] },
+          pagebreak: { mode: ['css', 'legacy'], avoid: ['.timeline-item-print', '.bloque-print', '.act-row-print', '.aud-box-print', '.gestion-box-print'] },
         })
         .from(clone)
 
@@ -253,28 +403,380 @@ export default function InformeCliente({ casoId, onClose }) {
     }
   }
 
+  const patchOpciones = (partial) => setOpciones((prev) => ({ ...prev, ...partial }))
+
+  const toggleActuaciones = () => {
+    setOpciones((prev) => {
+      if (prev.actuaciones) return { ...prev, actuaciones: false }
+      const alguna = Object.values(prev.actuacionesIds || {}).some(Boolean)
+      if (alguna) return { ...prev, actuaciones: true }
+      return {
+        ...prev,
+        actuaciones: true,
+        actuacionesIds: Object.fromEntries(actuaciones.slice(0, 6).map((e) => [e.id, true])),
+      }
+    })
+  }
+
+  const toggleActuacion = (id) => {
+    setOpciones((prev) => ({
+      ...prev,
+      actuacionesIds: { ...prev.actuacionesIds, [id]: !prev.actuacionesIds[id] },
+    }))
+  }
+
+  const toggleEtapas = () => {
+    setOpciones((prev) => {
+      if (prev.etapas) return { ...prev, etapas: false }
+      const alguna = Object.values(prev.etapasIds || {}).some(Boolean)
+      if (alguna) return { ...prev, etapas: true }
+      return { ...prev, etapas: true, etapasIds: seleccionInicialEtapas(etapas) }
+    })
+  }
+
+  const toggleEtapa = (id) => {
+    setOpciones((prev) => ({
+      ...prev,
+      etapasIds: { ...prev.etapasIds, [id]: !prev.etapasIds[id] },
+    }))
+  }
+
+  const toggleSituacion = () => {
+    setOpciones((prev) => {
+      if (prev.situacion) return { ...prev, situacion: false }
+      const alguna = Object.values(prev.situacionPartes || {}).some(Boolean)
+      if (alguna) return { ...prev, situacion: true }
+      return {
+        ...prev,
+        situacion: true,
+        situacionPartes: {
+          estado: true,
+          etapa: !!frasesSituacion.etapa,
+          tarea: !!frasesSituacion.tarea,
+        },
+      }
+    })
+  }
+
+  const toggleParteSituacion = (clave) => {
+    setOpciones((prev) => ({
+      ...prev,
+      situacionPartes: { ...prev.situacionPartes, [clave]: !prev.situacionPartes[clave] },
+    }))
+  }
+
+  const bloqueEtapa = (etapa) => {
+    const tareasEtapa = tareasPorEtapa[etapa.id] || []
+    const fechaNotas = fechaNotasEtapa(etapa)
+    const esActual = etapa.estado === 'en_proceso'
+    const esCompletada = etapa.estado === 'completado'
+    return (
+      <div key={etapa.id} style={styles.timelineItem} className="timeline-item-print">
+        <div style={esActual
+          ? { ...styles.timelineIcon, backgroundColor: '#c9a84c18' }
+          : esCompletada
+            ? styles.timelineIcon
+            : { ...styles.timelineIcon, backgroundColor: '#dfe6e9' }}>
+          {esActual
+            ? <div style={styles.puntoActual} />
+            : esCompletada
+              ? <CheckCircle size={18} color="#00b894" />
+              : <div style={styles.puntoPendiente} />}
+        </div>
+        <div style={styles.timelineBody}>
+          <p style={styles.timelineNombre}>{etapa.nombre}</p>
+          {esActual && <p style={styles.badgeActual}>En curso</p>}
+          {etapa.estado === 'pendiente' && <p style={styles.badgePendiente}>Pendiente</p>}
+          {etapa.estado === 'omitido' && <p style={styles.badgePendiente}>Omitida</p>}
+          {esCompletada && etapa.fecha_completado && (
+            <p style={styles.timelineFecha}>Culminado el {formatearFecha(etapa.fecha_completado)}</p>
+          )}
+          {etapa.notas?.trim() && (
+            <div style={styles.notaBox}>
+              <p style={styles.subLabel}>Notas{fechaNotas ? ` · ${fechaNotas}` : ''}</p>
+              <p style={styles.timelineNotas}>{etapa.notas.trim()}</p>
+            </div>
+          )}
+          {tareasEtapa.length > 0 && (
+            <>
+              <p style={styles.subLabel}>Tareas</p>
+              <ul style={styles.tareasLista}>
+                {tareasEtapa.map((t) => {
+                  const fecha = fechaTarea(t)
+                  const esTareaActual = etapa.estado === 'en_proceso' && resumen.tareaActual?.id === t.id && !t.completado
+                  return (
+                    <li key={t.id} style={{ ...styles.tareaItem, fontWeight: esTareaActual ? 600 : 400 }}>
+                      <span style={styles.tareaCheck}>{t.completado ? '✓' : '○'}</span>
+                      <span style={{ color: t.completado ? '#8a94a6' : '#2d3436', flex: 1 }}>
+                        {t.titulo}
+                        {esTareaActual ? ' (actual)' : ''}
+                      </span>
+                      {fecha && <span style={styles.tareaFecha}>{fecha}</span>}
+                    </li>
+                  )
+                })}
+              </ul>
+            </>
+          )}
+        </div>
+      </div>
+    )
+  }
+
+  const actuacionesMarcadas = Object.values(opciones.actuacionesIds || {}).filter(Boolean).length
+  const etapasMarcadas = Object.values(opciones.etapasIds || {}).filter(Boolean).length
+  const hayDescripcion = !!(caso.descripcion || '').trim()
+  const textoSituacion = [
+    opciones.situacionPartes?.estado ? frasesSituacion.estado : null,
+    opciones.situacionPartes?.etapa ? frasesSituacion.etapa : null,
+    opciones.situacionPartes?.tarea ? frasesSituacion.tarea : null,
+  ].filter(Boolean).join(' ')
+
   return (
     <div style={styles.overlay}>
-      <div style={styles.modal} className="informe-cliente-print" id="informe-cliente-contenido">
-        <div style={styles.header} className="no-print">
+      <div style={styles.shell}>
+        <div style={styles.shellHeader}>
           <div>
-            <h2 style={styles.titulo}>SAR Consultores Integrales</h2>
-            <p style={styles.subtitulo}>Informe de avance del proceso</p>
+            <h2 style={styles.shellTitulo}>Armar informe</h2>
+            <p style={styles.shellSub}>
+              Elige qué verá el cliente. Los datos del caso siempre van.
+            </p>
           </div>
           <div style={styles.headerBtns}>
             <button
-              style={{ ...styles.btnImprimir, opacity: generandoPdf ? 0.7 : 1 }}
+              style={{
+                ...styles.btnImprimir,
+                backgroundColor: '#c9a84c',
+                color: '#1a1a2e',
+                opacity: generandoPdf ? 0.7 : 1,
+              }}
               onClick={descargarPdf}
               disabled={generandoPdf}
               title="Descarga el informe en PDF sin encabezados del navegador."
             >
               <Download size={16} /> {generandoPdf ? 'Generando PDF...' : 'Descargar PDF'}
             </button>
-            <button style={styles.btnCerrar} onClick={onClose}>✕</button>
+            <button style={styles.btnCerrarClaro} onClick={onClose} type="button">✕</button>
           </div>
         </div>
 
-        <div style={styles.printHeader} className="print-only">
+        <div className="informe-shell-body" style={{ flex: 1, minHeight: 0 }}>
+          <aside className="informe-panel" style={styles.panel}>
+            <p style={styles.panelNota}>
+              Los datos del caso se incluyen siempre.
+            </p>
+
+            <label style={{ ...styles.checkRow, opacity: hayDescripcion ? 1 : 0.55 }}>
+              <input
+                type="checkbox"
+                checked={opciones.descripcion && hayDescripcion}
+                disabled={!hayDescripcion}
+                onChange={() => patchOpciones({ descripcion: !opciones.descripcion })}
+              />
+              <span>
+                <strong>Descripción</strong>
+                {!hayDescripcion && <span style={styles.checkHint}>Este caso no tiene descripción</span>}
+              </span>
+            </label>
+
+            <div style={styles.grupo}>
+              <label style={styles.grupoCabeza}>
+                <input
+                  type="checkbox"
+                  checked={opciones.situacion}
+                  onChange={toggleSituacion}
+                />
+                <span>
+                  <strong>Situación actual</strong>
+                  <span style={styles.checkHint}>Elige las frases del recuadro</span>
+                </span>
+              </label>
+              {opciones.situacion && (
+                <div style={styles.grupoCuerpo}>
+                  <label style={styles.parteOpcion}>
+                    <input
+                      type="checkbox"
+                      checked={!!opciones.situacionPartes.estado}
+                      onChange={() => toggleParteSituacion('estado')}
+                    />
+                    <span style={{ minWidth: 0, flex: 1 }}>
+                      <span style={styles.actCheckTexto}>Estado del proceso</span>
+                      <span style={styles.radioFecha}>{frasesSituacion.estado}</span>
+                    </span>
+                  </label>
+                  {frasesSituacion.etapa && (
+                    <label style={styles.parteOpcion}>
+                      <input
+                        type="checkbox"
+                        checked={!!opciones.situacionPartes.etapa}
+                        onChange={() => toggleParteSituacion('etapa')}
+                      />
+                      <span style={{ minWidth: 0, flex: 1 }}>
+                        <span style={styles.actCheckTexto}>Etapa</span>
+                        <span style={styles.radioFecha}>{frasesSituacion.etapa}</span>
+                      </span>
+                    </label>
+                  )}
+                  {frasesSituacion.tarea && (
+                    <label style={styles.parteOpcion}>
+                      <input
+                        type="checkbox"
+                        checked={!!opciones.situacionPartes.tarea}
+                        onChange={() => toggleParteSituacion('tarea')}
+                      />
+                      <span style={{ minWidth: 0, flex: 1 }}>
+                        <span style={styles.actCheckTexto}>Tarea</span>
+                        <span style={styles.radioFecha}>{frasesSituacion.tarea}</span>
+                      </span>
+                    </label>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <label style={styles.checkRow}>
+              <input
+                type="checkbox"
+                checked={opciones.avance}
+                onChange={() => patchOpciones({ avance: !opciones.avance })}
+              />
+              <span><strong>Avance del proceso</strong></span>
+            </label>
+
+            <div style={{ ...styles.grupo, opacity: etapas.length ? 1 : 0.55 }}>
+              <label style={styles.grupoCabeza}>
+                <input
+                  type="checkbox"
+                  checked={opciones.etapas && etapas.length > 0}
+                  disabled={etapas.length === 0}
+                  onChange={toggleEtapas}
+                />
+                <span>
+                  <strong>Etapas y tareas</strong>
+                  <span style={styles.checkHint}>
+                    {etapas.length === 0
+                      ? 'No hay etapas'
+                      : `${etapasMarcadas} de ${etapas.length} en el informe`}
+                  </span>
+                </span>
+              </label>
+              {opciones.etapas && etapas.length > 0 && (
+                <div style={styles.grupoCuerpo}>
+                  {etapas.map((etapa) => (
+                    <label key={etapa.id} style={styles.etapaOpcion}>
+                      <input
+                        type="checkbox"
+                        checked={!!opciones.etapasIds[etapa.id]}
+                        onChange={() => toggleEtapa(etapa.id)}
+                      />
+                      <span
+                        style={{ ...styles.etapaMarca, backgroundColor: colorEstadoEtapa[etapa.estado] || '#b2bec3' }}
+                      />
+                      <span style={{ minWidth: 0, flex: 1 }}>
+                        <span style={styles.actCheckTexto}>{etapa.nombre}</span>
+                        <span style={styles.radioFecha}>{estadoEtapaLabel[etapa.estado] || etapa.estado}</span>
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <label style={{ ...styles.checkRow, opacity: gestiones.length ? 1 : 0.55 }}>
+              <input
+                type="checkbox"
+                checked={opciones.ultimaGestion && gestiones.length > 0}
+                disabled={gestiones.length === 0}
+                onChange={() => patchOpciones({ ultimaGestion: !opciones.ultimaGestion })}
+              />
+              <span>
+                <strong>Última gestión</strong>
+                {gestiones.length === 0 && <span style={styles.checkHint}>No hay gestiones registradas</span>}
+              </span>
+            </label>
+            {opciones.ultimaGestion && gestiones.length > 0 && (
+              <div style={styles.subOpciones}>
+                {gestiones.map((g) => {
+                  const activa = (opciones.gestionId || gestionSeleccionada?.id) === g.id
+                  return (
+                    <label key={g.id} style={{ ...styles.radioCard, ...(activa ? styles.radioCardOn : {}) }}>
+                      <input
+                        type="radio"
+                        name="gestion"
+                        checked={activa}
+                        onChange={() => patchOpciones({ gestionId: g.id })}
+                      />
+                      <span style={{ minWidth: 0 }}>
+                        <span style={styles.radioFecha}>{formatearFecha(g.fecha)} · {g.detalle}</span>
+                        <span style={styles.radioTitulo}>{g.titulo}</span>
+                      </span>
+                    </label>
+                  )
+                })}
+              </div>
+            )}
+
+            <label style={{ ...styles.checkRow, opacity: actuaciones.length ? 1 : 0.55 }}>
+              <input
+                type="checkbox"
+                checked={opciones.actuaciones && actuaciones.length > 0}
+                disabled={actuaciones.length === 0}
+                onChange={toggleActuaciones}
+              />
+              <span>
+                <strong>Actuaciones</strong>
+                <span style={styles.checkHint}>
+                  {actuaciones.length === 0
+                    ? 'No hay actuaciones'
+                    : `${actuacionesMarcadas} de ${actuaciones.length} en el informe`}
+                </span>
+              </span>
+            </label>
+            {opciones.actuaciones && actuaciones.length > 0 && (
+              <button
+                type="button"
+                style={styles.btnLista}
+                onClick={() => patchOpciones({ mostrarListaActuaciones: !opciones.mostrarListaActuaciones })}
+              >
+                {opciones.mostrarListaActuaciones ? 'Ocultar lista' : 'Elegir cuáles'}
+              </button>
+            )}
+            {opciones.actuaciones && opciones.mostrarListaActuaciones && (
+              <div style={styles.listaActuaciones}>
+                {actuaciones.map((a) => (
+                  <label key={a.id} style={styles.actCheck}>
+                    <input
+                      type="checkbox"
+                      checked={!!opciones.actuacionesIds[a.id]}
+                      onChange={() => toggleActuacion(a.id)}
+                    />
+                    <span style={{ minWidth: 0, flex: 1 }}>
+                      <span style={styles.actCheckTexto}>{a.descripcion}</span>
+                      <span style={styles.radioFecha}>{formatearFecha(a.creado_en)}</span>
+                    </span>
+                  </label>
+                ))}
+              </div>
+            )}
+
+            <label style={{ ...styles.checkRow, opacity: proximaAudiencia ? 1 : 0.55 }}>
+              <input
+                type="checkbox"
+                checked={opciones.audiencia && !!proximaAudiencia}
+                disabled={!proximaAudiencia}
+                onChange={() => patchOpciones({ audiencia: !opciones.audiencia })}
+              />
+              <span>
+                <strong>Próxima audiencia</strong>
+                {!proximaAudiencia && <span style={styles.checkHint}>No hay audiencia próxima</span>}
+              </span>
+            </label>
+          </aside>
+
+          <div className="informe-preview-wrap" style={styles.previewWrap}>
+            <p style={styles.previewLabel}>Vista previa</p>
+            <div style={styles.preview} className="informe-cliente-print" id="informe-cliente-contenido">
+        <div style={styles.printHeader}>
           <p style={styles.printBrand}>SAR Consultores Integrales</p>
           <h2 style={styles.titulo}>Informe de avance del proceso</h2>
           <p style={styles.subtitulo}>Documento confidencial para el cliente</p>
@@ -327,25 +829,21 @@ export default function InformeCliente({ casoId, onClose }) {
           </div>
         </div>
 
-        {caso.descripcion?.trim() && (
+        {opciones.descripcion && hayDescripcion && (
           <div style={styles.descBox} className="bloque-print">
             <p style={styles.descLabel}>Descripción del caso</p>
             <p style={styles.descTexto}>{caso.descripcion.trim()}</p>
           </div>
         )}
 
-        <div style={styles.situacionBox} className="bloque-print">
-          <p style={styles.situacionLabel}>Situación actual</p>
-          <p style={styles.situacionTexto}>{resumen.situacion}</p>
-          {resumen.enCurso && !['cerrado', 'ganado', 'perdido'].includes(caso.status) && (
-            <p style={styles.situacionHint}>
-              {resumen.tareaActual
-                ? `Etapa actual: ${resumen.enCurso.nombre} · Tarea actual: ${resumen.tareaActual.titulo}`
-                : 'Esta es la etapa en la que se encuentra el proceso en este momento.'}
-            </p>
-          )}
-        </div>
+        {opciones.situacion && textoSituacion && (
+          <div style={styles.situacionBox} className="bloque-print">
+            <p style={styles.situacionLabel}>Situación actual</p>
+            <p style={styles.situacionTexto}>{textoSituacion}</p>
+          </div>
+        )}
 
+        {opciones.avance && (
         <div style={styles.progresoBox} className="bloque-print">
           <div style={styles.progresoHeader}>
             <span style={styles.progresoLabel}>Avance del proceso</span>
@@ -362,115 +860,45 @@ export default function InformeCliente({ casoId, onClose }) {
                 : 'Indicador del avance logrado hasta la fecha.'}
           </p>
         </div>
+        )}
 
-        <h3 style={styles.sectionTitle}>Lo realizado hasta ahora</h3>
-        {resumen.completadas.length === 0 && !resumen.enCurso ? (
-          <p style={styles.empty}>
-            El proceso fue aperturado. A medida que avancen las gestiones, aquí se reflejarán los hitos cumplidos.
-          </p>
-        ) : (
-          <div style={styles.timeline}>
-            {resumen.completadas.map((etapa) => {
-              const tareasEtapa = tareasPorEtapa[etapa.id] || []
-              const fechaNotas = fechaNotasEtapa(etapa)
-              return (
-                <div key={etapa.id} style={styles.timelineItem} className="timeline-item-print">
-                  <div style={styles.timelineIcon}>
-                    <CheckCircle size={18} color="#00b894" />
-                  </div>
-                  <div style={styles.timelineBody}>
-                    <p style={styles.timelineNombre}>{etapa.nombre}</p>
-                    {etapa.fecha_completado && (
-                      <p style={styles.timelineFecha}>
-                        Culminado el {formatearFecha(etapa.fecha_completado)}
-                      </p>
-                    )}
-                    {etapa.notas?.trim() && (
-                      <div style={styles.notaBox}>
-                        <p style={styles.subLabel}>
-                          Notas{fechaNotas ? ` · ${fechaNotas}` : ''}
-                        </p>
-                        <p style={styles.timelineNotas}>{etapa.notas.trim()}</p>
-                      </div>
-                    )}
-                    {tareasEtapa.length > 0 && (
-                      <>
-                        <p style={styles.subLabel}>Tareas</p>
-                        <ul style={styles.tareasLista}>
-                          {tareasEtapa.map((t) => {
-                            const fecha = fechaTarea(t)
-                            return (
-                              <li key={t.id} style={styles.tareaItem}>
-                                <span style={styles.tareaCheck}>{t.completado ? '✓' : '○'}</span>
-                                <span style={{ color: t.completado ? '#8a94a6' : '#2d3436', flex: 1 }}>
-                                  {t.titulo}
-                                </span>
-                                {fecha && <span style={styles.tareaFecha}>{fecha}</span>}
-                              </li>
-                            )
-                          })}
-                        </ul>
-                      </>
-                    )}
-                  </div>
-                </div>
-              )
-            })}
-            {resumen.enCurso && (
-              <div style={styles.timelineItem} className="timeline-item-print">
-                <div style={{ ...styles.timelineIcon, backgroundColor: '#c9a84c18' }}>
-                  <div style={styles.puntoActual} />
-                </div>
-                <div style={styles.timelineBody}>
-                  <p style={styles.timelineNombre}>{resumen.enCurso.nombre}</p>
-                  <p style={styles.badgeActual}>En curso</p>
-                  {resumen.enCurso.notas?.trim() && (
-                    <div style={styles.notaBox}>
-                      <p style={styles.subLabel}>
-                        Notas{fechaNotasEtapa(resumen.enCurso) ? ` · ${fechaNotasEtapa(resumen.enCurso)}` : ''}
-                      </p>
-                      <p style={styles.timelineNotas}>{resumen.enCurso.notas.trim()}</p>
-                    </div>
-                  )}
-                  {(tareasPorEtapa[resumen.enCurso.id] || []).length > 0 && (
-                    <>
-                      <p style={styles.subLabel}>Tareas</p>
-                      <ul style={styles.tareasLista}>
-                        {(tareasPorEtapa[resumen.enCurso.id] || []).map((t) => {
-                          const fecha = fechaTarea(t)
-                          return (
-                            <li key={t.id} style={{
-                              ...styles.tareaItem,
-                              fontWeight: resumen.tareaActual?.id === t.id && !t.completado ? 600 : 400,
-                            }}>
-                              <span style={styles.tareaCheck}>{t.completado ? '✓' : '○'}</span>
-                              <span style={{ color: t.completado ? '#8a94a6' : '#2d3436', flex: 1 }}>
-                                {t.titulo}
-                                {resumen.tareaActual?.id === t.id && !t.completado ? ' (actual)' : ''}
-                              </span>
-                              {fecha && <span style={styles.tareaFecha}>{fecha}</span>}
-                            </li>
-                          )
-                        })}
-                      </ul>
-                    </>
-                  )}
-                </div>
-              </div>
-            )}
+        {opciones.ultimaGestion && gestionSeleccionada && (
+          <div style={styles.gestionBox} className="gestion-box-print bloque-print">
+            <p style={styles.gestionLabel}>Última gestión</p>
+            <p style={styles.gestionMeta}>
+              {formatearFecha(gestionSeleccionada.fecha)} · {gestionSeleccionada.detalle}
+            </p>
+            <p style={styles.gestionTexto}>{gestionSeleccionada.titulo}</p>
           </div>
         )}
 
-        {actuaciones.length > 0 && (
+        {opciones.etapas && etapasInforme.length > 0 && (
+          <>
+            <h3 style={styles.sectionTitle}>Etapas del proceso</h3>
+            <div style={styles.timeline}>
+              {etapasInforme.map((etapa) => bloqueEtapa(etapa))}
+            </div>
+          </>
+        )}
+        {opciones.etapas && etapas.length === 0 && (
+          <>
+            <h3 style={styles.sectionTitle}>Etapas del proceso</h3>
+            <p style={styles.empty}>
+              El proceso fue aperturado. A medida que avancen las gestiones, aquí se reflejarán los hitos cumplidos.
+            </p>
+          </>
+        )}
+
+        {actuacionesVisibles.length > 0 && (
           <>
             <h3 style={styles.sectionTitle}>Actuaciones recientes</h3>
             <div style={styles.actList}>
-              {actuaciones.map((a) => (
+              {actuacionesVisibles.map((a) => (
                 <div key={a.id} style={styles.actRow} className="act-row-print">
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <p style={styles.actDesc}>{a.descripcion}</p>
                     {a.tipo && a.tipo !== 'otro' && (
-                      <p style={styles.actTipo}>{a.tipo.replace(/_/g, ' ')}</p>
+                      <p style={styles.actTipo}>{tipoActuacion[a.tipo] || a.tipo.replace(/_/g, ' ')}</p>
                     )}
                   </div>
                   <span style={styles.actFecha}>
@@ -482,7 +910,7 @@ export default function InformeCliente({ casoId, onClose }) {
           </>
         )}
 
-        {proximaAudiencia && (
+        {opciones.audiencia && proximaAudiencia && (
           <>
             <h3 style={styles.sectionTitle}>Próxima audiencia</h3>
             <div style={styles.audBox} className="aud-box-print">
@@ -514,10 +942,24 @@ export default function InformeCliente({ casoId, onClose }) {
             </a>
           </p>
         </div>
+            </div>
+          </div>
+        </div>
       </div>
 
       <style>{`
         .print-only { display: none; }
+        .informe-shell-body { display: flex; min-height: 0; flex: 1; }
+        .informe-panel { width: 312px; flex-shrink: 0; }
+        @media (max-width: 860px) {
+          .informe-shell-body { flex-direction: column; }
+          .informe-panel {
+            width: 100% !important;
+            max-height: 46vh;
+            border-right: none !important;
+            border-bottom: 1px solid #e6e9ee;
+          }
+        }
       `}</style>
     </div>
   )
@@ -527,7 +969,243 @@ const styles = {
   overlay: {
     position: 'fixed', inset: 0, backgroundColor: 'rgba(0,0,0,0.6)',
     display: 'flex', alignItems: 'center', justifyContent: 'center',
-    zIndex: 300, padding: '20px',
+    zIndex: 300, padding: '16px',
+  },
+  shell: {
+    backgroundColor: '#eef1f4',
+    borderRadius: '16px',
+    width: '100%',
+    maxWidth: '1120px',
+    height: 'calc(100vh - 32px)',
+    display: 'flex',
+    flexDirection: 'column',
+    overflow: 'hidden',
+    boxShadow: '0 20px 60px rgba(0,0,0,0.28)',
+  },
+  shellHeader: {
+    display: 'flex',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    gap: '12px',
+    padding: '16px 18px',
+    backgroundColor: '#1a1a2e',
+    flexShrink: 0,
+    flexWrap: 'wrap',
+  },
+  shellTitulo: { margin: 0, fontSize: '16px', fontWeight: 700, color: '#fff' },
+  shellSub: { margin: '4px 0 0', fontSize: '12px', color: '#c9a84c', lineHeight: 1.4, maxWidth: '560px' },
+  btnCerrarClaro: {
+    background: 'none', border: 'none', cursor: 'pointer', fontSize: '18px', color: '#dfe6e9', lineHeight: 1,
+  },
+  panel: {
+    overflowY: 'auto',
+    padding: '14px',
+    backgroundColor: '#f7f8fa',
+    borderRight: '1px solid #e6e9ee',
+    accentColor: '#1a1a2e',
+  },
+  panelNota: {
+    margin: '0 0 12px',
+    fontSize: '12px',
+    color: '#636e72',
+    lineHeight: 1.45,
+    backgroundColor: '#fff',
+    borderRadius: '10px',
+    padding: '10px 12px',
+    border: '1px solid #e6e9ee',
+  },
+  grupo: {
+    backgroundColor: '#fff',
+    border: '1px solid #d5dbe3',
+    borderRadius: '12px',
+    marginBottom: '10px',
+    overflow: 'hidden',
+  },
+  grupoCabeza: {
+    display: 'flex',
+    gap: '10px',
+    alignItems: 'flex-start',
+    padding: '10px 12px',
+    cursor: 'pointer',
+    fontSize: '13px',
+    color: '#1a1a2e',
+    backgroundColor: '#fff',
+  },
+  grupoCuerpo: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '6px',
+    padding: '8px 10px 10px 18px',
+    backgroundColor: '#eef2f6',
+    borderTop: '1px solid #e2e7ee',
+  },
+  parteOpcion: {
+    display: 'flex',
+    gap: '8px',
+    alignItems: 'flex-start',
+    padding: '6px 2px',
+    cursor: 'pointer',
+    fontSize: '12px',
+    color: '#2d3436',
+  },
+  etapaOpcion: {
+    display: 'flex',
+    gap: '8px',
+    alignItems: 'flex-start',
+    padding: '8px 10px',
+    borderRadius: '8px',
+    backgroundColor: '#fff',
+    border: '1px solid #e6e9ee',
+    cursor: 'pointer',
+    fontSize: '12px',
+    color: '#1a1a2e',
+  },
+  etapaMarca: {
+    width: '8px',
+    height: '8px',
+    borderRadius: '50%',
+    marginTop: '4px',
+    flexShrink: 0,
+  },
+  checkRow: {
+    display: 'flex',
+    gap: '10px',
+    alignItems: 'flex-start',
+    padding: '10px 12px',
+    backgroundColor: '#fff',
+    borderRadius: '10px',
+    border: '1px solid #e6e9ee',
+    cursor: 'pointer',
+    marginBottom: '8px',
+    fontSize: '13px',
+    color: '#1a1a2e',
+  },
+  checkHint: {
+    display: 'block',
+    fontSize: '11px',
+    color: '#8a94a6',
+    fontWeight: 500,
+    marginTop: '2px',
+  },
+  subOpciones: {
+    margin: '-2px 0 10px 8px',
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '6px',
+  },
+  radioLine: {
+    display: 'flex',
+    gap: '8px',
+    alignItems: 'center',
+    fontSize: '12px',
+    color: '#2d3436',
+    cursor: 'pointer',
+  },
+  radioCard: {
+    display: 'flex',
+    gap: '8px',
+    alignItems: 'flex-start',
+    padding: '8px',
+    borderRadius: '8px',
+    border: '1px solid #e6e9ee',
+    backgroundColor: '#fff',
+    cursor: 'pointer',
+  },
+  radioCardOn: {
+    border: '1px solid #c9a84c',
+    backgroundColor: '#c9a84c14',
+  },
+  radioFecha: {
+    display: 'block',
+    fontSize: '11px',
+    color: '#8a94a6',
+    marginBottom: '2px',
+  },
+  radioTitulo: {
+    display: '-webkit-box',
+    WebkitLineClamp: 2,
+    WebkitBoxOrient: 'vertical',
+    overflow: 'hidden',
+    fontSize: '12px',
+    color: '#1a1a2e',
+    lineHeight: 1.35,
+  },
+  btnLista: {
+    background: 'none',
+    border: 'none',
+    color: '#1a1a2e',
+    fontSize: '12px',
+    fontWeight: 700,
+    cursor: 'pointer',
+    padding: '0 0 8px 12px',
+    textDecoration: 'underline',
+  },
+  listaActuaciones: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '4px',
+    margin: '0 0 10px',
+  },
+  actCheck: {
+    display: 'flex',
+    gap: '8px',
+    alignItems: 'flex-start',
+    fontSize: '12px',
+    color: '#2d3436',
+    padding: '6px 8px',
+    cursor: 'pointer',
+    backgroundColor: '#fff',
+    borderRadius: '8px',
+    border: '1px solid #e6e9ee',
+  },
+  actCheckTexto: {
+    display: '-webkit-box',
+    WebkitLineClamp: 2,
+    WebkitBoxOrient: 'vertical',
+    overflow: 'hidden',
+    lineHeight: 1.35,
+  },
+  previewWrap: {
+    flex: 1,
+    overflowY: 'auto',
+    padding: '16px 18px 28px',
+    backgroundColor: '#e4e8ee',
+    minWidth: 0,
+  },
+  previewLabel: {
+    margin: '0 auto 8px',
+    maxWidth: '720px',
+    fontSize: '11px',
+    fontWeight: 700,
+    letterSpacing: '0.08em',
+    textTransform: 'uppercase',
+    color: '#8a94a6',
+  },
+  preview: {
+    backgroundColor: '#fff',
+    borderRadius: '12px',
+    padding: '28px',
+    width: '100%',
+    maxWidth: '720px',
+    margin: '0 auto',
+    boxShadow: '0 8px 28px rgba(26,26,46,0.08)',
+  },
+  gestionBox: {
+    backgroundColor: '#fff',
+    border: '1px solid #e8d9a8',
+    borderLeft: '4px solid #c9a84c',
+    borderRadius: '10px',
+    padding: '16px 18px',
+    marginBottom: '18px',
+  },
+  gestionLabel: {
+    fontSize: '11px', color: '#c9a84c', textTransform: 'uppercase',
+    letterSpacing: '0.05em', fontWeight: 700, margin: '0 0 6px',
+  },
+  gestionMeta: { margin: '0 0 6px', fontSize: '12px', color: '#8a94a6' },
+  gestionTexto: {
+    margin: 0, fontSize: '14px', color: '#1a1a2e', fontWeight: 600,
+    lineHeight: 1.5, whiteSpace: 'pre-wrap', wordBreak: 'break-word',
   },
   modal: {
     backgroundColor: '#fff', borderRadius: '16px', padding: '32px',
@@ -611,6 +1289,7 @@ const styles = {
     display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
   },
   puntoActual: { width: '10px', height: '10px', borderRadius: '50%', backgroundColor: '#c9a84c' },
+  puntoPendiente: { width: '10px', height: '10px', borderRadius: '50%', backgroundColor: '#b2bec3' },
   timelineBody: {
     flex: 1, backgroundColor: '#f8f9fa', borderRadius: '8px', padding: '12px 14px',
   },
@@ -629,6 +1308,10 @@ const styles = {
   badgeActual: {
     display: 'inline-block', marginTop: '6px', fontSize: '11px', fontWeight: 700,
     color: '#c9a84c', backgroundColor: '#c9a84c20', padding: '2px 8px', borderRadius: '10px',
+  },
+  badgePendiente: {
+    display: 'inline-block', marginTop: '6px', fontSize: '11px', fontWeight: 700,
+    color: '#636e72', backgroundColor: '#dfe6e9', padding: '2px 8px', borderRadius: '10px',
   },
   tareasLista: {
     margin: '0',

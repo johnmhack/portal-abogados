@@ -32,9 +32,15 @@ function toDatetimeLocalValue(iso) {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
 
+function etiquetaJuzgado(j) {
+  if (!j) return ''
+  return `${j.nombre || ''}${j.ciudad ? ` (${j.ciudad})` : ''}`.trim()
+}
+
 export default function Audiencias({ userProfile }) {
   const [audiencias, setAudiencias] = useState([])
   const [casos, setCasos] = useState([])
+  const [juzgados, setJuzgados] = useState([])
   const [loading, setLoading] = useState(true)
   const [busqueda, setBusqueda] = useState('')
   const [filtroCaso, setFiltroCaso] = useState('')
@@ -49,6 +55,7 @@ export default function Audiencias({ userProfile }) {
   useEffect(() => {
     fetchAudiencias()
     fetchCasos()
+    fetchJuzgados()
   }, [])
 
   const fetchAudiencias = async () => {
@@ -68,13 +75,18 @@ export default function Audiencias({ userProfile }) {
   const fetchCasos = async () => {
     let query = supabase
       .from('cases')
-      .select('id, titulo, numero_radicado, clients(nombre, apellido)')
+      .select('id, titulo, numero_radicado, juzgado_id, clients(nombre, apellido), juzgados(id, nombre, ciudad)')
       .order('titulo')
     if (userProfile?.id && !veTodoElDespacho(userProfile?.rol)) {
       query = query.eq('abogado_id', userProfile.id)
     }
     const { data } = await query
     setCasos(data || [])
+  }
+
+  const fetchJuzgados = async () => {
+    const { data } = await supabase.from('juzgados').select('id, nombre, ciudad').order('nombre')
+    setJuzgados(data || [])
   }
 
   const etiquetaCaso = (c) => {
@@ -277,7 +289,20 @@ export default function Audiencias({ userProfile }) {
               <button style={styles.closeBtn} onClick={cerrarModal}><X size={20} /></button>
             </div>
             <div style={styles.form}>
-              <select style={styles.input} value={form.case_id} onChange={e => setForm({ ...form, case_id: e.target.value })}>
+              <select
+                style={styles.input}
+                value={form.case_id}
+                onChange={e => {
+                  const caseId = e.target.value
+                  const caso = casos.find(c => c.id === caseId)
+                  const delCaso = etiquetaJuzgado(caso?.juzgados)
+                  setForm(f => ({
+                    ...f,
+                    case_id: caseId,
+                    juzgado: f.juzgado || delCaso,
+                  }))
+                }}
+              >
                 <option value="">Seleccionar caso *</option>
                 {casos.map(c => <option key={c.id} value={c.id}>{etiquetaCaso(c)}</option>)}
               </select>
@@ -294,7 +319,21 @@ export default function Audiencias({ userProfile }) {
                 value={form.descripcion}
                 onChange={e => setForm({ ...form, descripcion: e.target.value })}
               />
-              <input style={styles.input} placeholder="Juzgado" value={form.juzgado} onChange={e => setForm({ ...form, juzgado: e.target.value })} />
+              <select
+                style={styles.input}
+                value={form.juzgado}
+                onChange={e => setForm({ ...form, juzgado: e.target.value })}
+              >
+                <option value="">Seleccionar juzgado</option>
+                {form.juzgado && !juzgados.some(j => etiquetaJuzgado(j) === form.juzgado) && (
+                  <option value={form.juzgado}>{form.juzgado}</option>
+                )}
+                {juzgados.map(j => (
+                  <option key={j.id} value={etiquetaJuzgado(j)}>
+                    {etiquetaJuzgado(j)}
+                  </option>
+                ))}
+              </select>
               <input style={styles.input} placeholder="Lugar / link" value={form.lugar} onChange={e => setForm({ ...form, lugar: e.target.value })} />
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
                 <select style={styles.input} value={form.tipo} onChange={e => setForm({ ...form, tipo: e.target.value })}>
