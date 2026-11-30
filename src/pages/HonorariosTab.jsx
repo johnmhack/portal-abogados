@@ -10,6 +10,12 @@ function hoyISO() {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
 }
 
+function montoParaEditar(valor) {
+  const n = Number(valor)
+  if (!Number.isFinite(n)) return ''
+  return new Intl.NumberFormat('es-CO', { maximumFractionDigits: 0 }).format(n)
+}
+
 function cuotaVencida(c) {
   if (c.estado === 'pagada' || !c.fecha_vencimiento) return false
   return c.fecha_vencimiento < hoyISO()
@@ -47,7 +53,7 @@ export default function HonorariosTab({ casoId, puedeEditar = true, puedeBorrar 
 
     setErrorSql(false)
     setHonorario(h || null)
-    setTotal(h ? String(h.total_pactado ?? '') : '')
+    setTotal(h ? montoParaEditar(h.total_pactado) : '')
     setNotas(h?.notas || '')
     setEtapas(etapasData || [])
 
@@ -217,10 +223,9 @@ export default function HonorariosTab({ casoId, puedeEditar = true, puedeBorrar 
         <div style={s.formGrid}>
           <input
             style={s.input}
-            type="number"
-            min="0"
-            step="1000"
-            placeholder="Total pactado *"
+            type="text"
+            inputMode="decimal"
+            placeholder="Total pactado, ej. 1.500.000 *"
             value={total}
             onChange={e => setTotal(e.target.value)}
           />
@@ -246,7 +251,7 @@ export default function HonorariosTab({ casoId, puedeEditar = true, puedeBorrar 
           {puedeEditar && (
             <div style={s.formGrid}>
               <input style={s.input} placeholder="Concepto *" value={cuota.concepto} onChange={e => setCuota({ ...cuota, concepto: e.target.value })} />
-              <input style={s.input} type="number" min="0" step="1000" placeholder="Monto *" value={cuota.monto} onChange={e => setCuota({ ...cuota, monto: e.target.value })} />
+              <input style={s.input} type="text" inputMode="decimal" placeholder="Monto, ej. 500.000 *" value={cuota.monto} onChange={e => setCuota({ ...cuota, monto: e.target.value })} />
               <input style={s.input} type="date" value={cuota.fecha} onChange={e => setCuota({ ...cuota, fecha: e.target.value })} />
               <select style={s.input} value={cuota.stage_id} onChange={e => setCuota({ ...cuota, stage_id: e.target.value })}>
                 <option value="">Etapa (opcional)</option>
@@ -300,7 +305,7 @@ export default function HonorariosTab({ casoId, puedeEditar = true, puedeBorrar 
           <h4 style={s.h4}>Abonos</h4>
           {puedeEditar && (
             <div style={s.formGrid}>
-              <input style={s.input} type="number" min="0" step="1000" placeholder="Monto *" value={abono.monto} onChange={e => setAbono({ ...abono, monto: e.target.value })} />
+              <input style={s.input} type="text" inputMode="decimal" placeholder="Monto, ej. 200.000 *" value={abono.monto} onChange={e => setAbono({ ...abono, monto: e.target.value })} />
               <input style={s.input} type="date" value={abono.fecha} onChange={e => setAbono({ ...abono, fecha: e.target.value })} />
               <input style={s.input} placeholder="Nota (opcional)" value={abono.notas} onChange={e => setAbono({ ...abono, notas: e.target.value })} />
               <button style={s.btn} onClick={agregarAbono} disabled={guardando}><Plus size={14} /> Registrar abono</button>
