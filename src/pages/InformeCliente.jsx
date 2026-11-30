@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo } from 'react'
 import { supabase } from '../supabase'
-import { CheckCircle, Download, Calendar } from 'lucide-react'
+import { Download, Calendar } from 'lucide-react'
 import html2pdf from 'html2pdf.js'
 import { CONTACTO_DESPACHO, lineaContactoDespacho } from '../lib/contactoDespacho'
 
@@ -27,15 +27,6 @@ function formatearFecha(valor) {
   return d.toLocaleDateString('es-CO')
 }
 
-function fechaTarea(t) {
-  if (t.completado && t.fecha_completado) return formatearFecha(t.fecha_completado)
-  return formatearFecha(t.fecha_completado || t.creado_en)
-}
-
-function fechaNotasEtapa(etapa) {
-  return formatearFecha(etapa.fecha || etapa.fecha_completado)
-}
-
 const tipoActuacion = {
   actuacion: 'Actuación',
   audiencia: 'Audiencia',
@@ -44,34 +35,7 @@ const tipoActuacion = {
   otro: 'Actuación',
 }
 
-const estadoEtapaLabel = {
-  pendiente: 'Pendiente',
-  en_proceso: 'En curso',
-  completado: 'Completada',
-  omitido: 'Omitida',
-}
-
-function seleccionInicialEtapas(lista) {
-  return Object.fromEntries(
-    lista
-      .filter((e) => e.estado === 'completado' || e.estado === 'en_proceso')
-      .map((e) => [e.id, true])
-  )
-}
-
-function frasesSituacionDe(casoData, etapasLista, tareasLista) {
-  const map = {}
-  tareasLista.forEach((t) => {
-    if (!t.stage_id) return
-    if (!map[t.stage_id]) map[t.stage_id] = []
-    map[t.stage_id].push(t)
-  })
-  const completadas = etapasLista.filter((e) => e.estado === 'completado')
-  const enCurso = etapasLista.find((e) => e.estado === 'en_proceso')
-  const tareasEtapaActual = enCurso ? (map[enCurso.id] || []) : []
-  const tareaActual = tareasEtapaActual.find((t) => !t.completado)
-    || (tareasEtapaActual.length ? tareasEtapaActual[tareasEtapaActual.length - 1] : null)
-
+function frasesSituacionDe(casoData, entradas) {
   const cerrado = ['cerrado', 'ganado', 'perdido'].includes(casoData?.status)
   const estado = cerrado
     ? (casoData.status === 'ganado'
@@ -79,33 +43,20 @@ function frasesSituacionDe(casoData, etapasLista, tareasLista) {
       : 'El proceso se encuentra cerrado.')
     : 'El proceso se encuentra en trámite.'
 
-  let etapa = null
-  if (enCurso) etapa = `Etapa actual: ${enCurso.nombre}.`
-  else if (completadas.length) etapa = `Última etapa culminada: ${completadas[completadas.length - 1].nombre}.`
+  const ultima = entradas.length ? entradas[entradas.length - 1] : null
+  const fecha = ultima ? formatearFecha(ultima.fecha) : null
+  const ultimaTexto = ultima
+    ? `Al ${fecha || 'la fecha más reciente'}, ${ultima.etiqueta}: ${ultima.titulo}`
+    : null
 
-  let tarea = null
-  if (enCurso && tareaActual) tarea = `Tarea en curso: ${tareaActual.titulo}.`
-  else if (completadas.length) {
-    const lista = map[completadas[completadas.length - 1].id] || []
-    const ultimaTarea = lista[lista.length - 1]
-    if (ultimaTarea) tarea = `Última tarea: ${ultimaTarea.titulo}.`
-  }
-
-  return { estado, etapa, tarea }
+  return { estado, ultima: ultimaTexto }
 }
 
-const colorEstadoEtapa = {
-  pendiente: '#b2bec3',
-  en_proceso: '#c9a84c',
-  completado: '#00b894',
-  omitido: '#636e72',
-}
-
-function candidatosGestion(eventos, tareas, etapas) {
+function entradasDelCaso(eventos, tareasLista, etapasLista, audienciasPasadas) {
   const nombreEtapa = {}
-  etapas.forEach((e) => { nombreEtapa[e.id] = e.nombre })
-
+  etapasLista.forEach((e) => { nombreEtapa[e.id] = e.nombre })
   const items = []
+
   eventos.forEach((e) => {
     const titulo = (e.descripcion || '').trim()
     if (!titulo || !e.creado_en) return
@@ -113,27 +64,47 @@ function candidatosGestion(eventos, tareas, etapas) {
       id: `evt-${e.id}`,
       fecha: e.creado_en,
       titulo,
-      detalle: tipoActuacion[e.tipo] || 'Actuación',
+      etiqueta: tipoActuacion[e.tipo] || 'Actuación',
     })
   })
 
-  tareas.forEach((t) => {
-    if (!t.completado) return
+  tareasLista.forEach((t) => {
     const titulo = (t.titulo || '').trim()
-    const fecha = t.fecha_completado || t.creado_en
+    const fecha = (t.completado && t.fecha_completado) || t.creado_en
     if (!titulo || !fecha) return
-    const etapa = t.stage_id ? nombreEtapa[t.stage_id] : null
     items.push({
       id: `task-${t.id}`,
       fecha,
       titulo,
-      detalle: etapa ? `Tarea · ${etapa}` : 'Tarea',
+      etiqueta: (t.stage_id && nombreEtapa[t.stage_id]) || 'Tarea',
     })
   })
 
-  return items
-    .sort((a, b) => new Date(b.fecha) - new Date(a.fecha))
-    .slice(0, 4)
+  etapasLista.forEach((e) => {
+    const titulo = (e.notas || '').trim()
+    const fecha = e.fecha || e.fecha_completado
+    if (!titulo || !fecha) return
+    items.push({
+      id: `nota-${e.id}`,
+      fecha,
+      titulo,
+      etiqueta: 'Nota',
+    })
+  })
+
+  audienciasPasadas.forEach((a) => {
+    if (!a.fecha_hora) return
+    const titulo = [a.titulo, a.lugar].filter(Boolean).join(' · ')
+    if (!titulo) return
+    items.push({
+      id: `aud-${a.id}`,
+      fecha: a.fecha_hora,
+      titulo,
+      etiqueta: 'Audiencia',
+    })
+  })
+
+  return items.sort((a, b) => new Date(a.fecha) - new Date(b.fecha))
 }
 
 export default function InformeCliente({ casoId, onClose }) {
@@ -141,6 +112,7 @@ export default function InformeCliente({ casoId, onClose }) {
   const [etapas, setEtapas] = useState([])
   const [tareas, setTareas] = useState([])
   const [actuaciones, setActuaciones] = useState([])
+  const [audienciasHechas, setAudienciasHechas] = useState([])
   const [proximaAudiencia, setProximaAudiencia] = useState(null)
   const [opciones, setOpciones] = useState(null)
   const [loading, setLoading] = useState(true)
@@ -188,40 +160,35 @@ export default function InformeCliente({ casoId, onClose }) {
         .from('audiencias')
         .select('id, titulo, fecha_hora, lugar, estado')
         .eq('case_id', casoId)
-        .gte('fecha_hora', ahora)
         .neq('estado', 'cancelada')
-        .order('fecha_hora', { ascending: true })
-        .limit(1),
+        .order('fecha_hora', { ascending: true }),
     ])
 
     const etapasLista = etapasData || []
     const tareasLista = tareasData || []
     const eventosLista = eventosData || []
-    const audiencia = auds?.[0] || null
-    const gestionesIni = candidatosGestion(eventosLista, tareasLista, etapasLista)
-    const frasesIni = frasesSituacionDe(casoData, etapasLista, tareasLista)
+    const todasAud = auds || []
+    const audiencia = todasAud.find((a) => a.fecha_hora >= ahora) || null
+    const hechas = todasAud.filter((a) => a.fecha_hora < ahora)
+    const entradasIni = entradasDelCaso(eventosLista, tareasLista, etapasLista, hechas)
+    const frasesIni = frasesSituacionDe(casoData, entradasIni)
 
     setCaso(casoData)
     setEtapas(etapasLista)
     setTareas(tareasLista)
     setActuaciones(eventosLista)
+    setAudienciasHechas(hechas)
     setProximaAudiencia(audiencia)
     setOpciones({
       descripcion: !!(casoData?.descripcion || '').trim(),
       situacion: true,
       situacionPartes: {
         estado: true,
-        etapa: !!frasesIni.etapa,
-        tarea: !!frasesIni.tarea,
+        ultima: !!frasesIni.ultima,
       },
       avance: true,
-      etapas: etapasLista.length > 0,
-      etapasIds: seleccionInicialEtapas(etapasLista),
-      ultimaGestion: gestionesIni.length > 0,
-      gestionId: gestionesIni[0]?.id || null,
-      actuaciones: eventosLista.length > 0,
-      actuacionesIds: Object.fromEntries(eventosLista.slice(0, 6).map((e) => [e.id, true])),
-      mostrarListaActuaciones: false,
+      cronologia: entradasIni.length > 0,
+      cronologiaIds: Object.fromEntries(entradasIni.map((e) => [e.id, true])),
       audiencia: !!audiencia,
     })
     setLoading(false)
@@ -277,30 +244,25 @@ export default function InformeCliente({ casoId, onClose }) {
     return { completadas, enCurso, progreso, situacion, tareaActual }
   }, [etapas, caso?.status, tareasPorEtapa])
 
+  const entradas = useMemo(
+    () => entradasDelCaso(actuaciones, tareas, etapas, audienciasHechas),
+    [actuaciones, tareas, etapas, audienciasHechas]
+  )
+
+  const entradasVisibles = useMemo(() => {
+    if (!opciones?.cronologia) return []
+    return entradas.filter((e) => opciones.cronologiaIds?.[e.id])
+  }, [entradas, opciones])
+
+  const entradasSituacion = useMemo(() => {
+    if (opciones?.cronologia && entradasVisibles.length) return entradasVisibles
+    return entradas
+  }, [opciones?.cronologia, entradasVisibles, entradas])
+
   const frasesSituacion = useMemo(
-    () => frasesSituacionDe(caso, etapas, tareas),
-    [caso, etapas, tareas]
+    () => frasesSituacionDe(caso, entradasSituacion),
+    [caso, entradasSituacion]
   )
-
-  const gestiones = useMemo(
-    () => candidatosGestion(actuaciones, tareas, etapas),
-    [actuaciones, tareas, etapas]
-  )
-
-  const gestionSeleccionada = useMemo(() => {
-    if (!gestiones.length) return null
-    return gestiones.find((g) => g.id === opciones?.gestionId) || gestiones[0]
-  }, [gestiones, opciones?.gestionId])
-
-  const etapasInforme = useMemo(() => {
-    if (!opciones?.etapas) return []
-    return etapas.filter((e) => opciones.etapasIds?.[e.id])
-  }, [etapas, opciones])
-
-  const actuacionesVisibles = useMemo(() => {
-    if (!opciones?.actuaciones) return []
-    return actuaciones.filter((a) => opciones.actuacionesIds?.[a.id])
-  }, [actuaciones, opciones])
 
   if (loading || !opciones) {
     return (
@@ -363,7 +325,7 @@ export default function InformeCliente({ casoId, onClose }) {
           image: { type: 'jpeg', quality: 0.98 },
           html2canvas: { scale: 2, useCORS: true, logging: false, backgroundColor: '#ffffff' },
           jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
-          pagebreak: { mode: ['css', 'legacy'], avoid: ['.timeline-item-print', '.bloque-print', '.act-row-print', '.aud-box-print', '.gestion-box-print'] },
+          pagebreak: { mode: ['css', 'legacy'], avoid: ['.bloque-print', '.aud-box-print', '.crono-row-print'] },
         })
         .from(clone)
 
@@ -405,39 +367,23 @@ export default function InformeCliente({ casoId, onClose }) {
 
   const patchOpciones = (partial) => setOpciones((prev) => ({ ...prev, ...partial }))
 
-  const toggleActuaciones = () => {
+  const toggleCronologia = () => {
     setOpciones((prev) => {
-      if (prev.actuaciones) return { ...prev, actuaciones: false }
-      const alguna = Object.values(prev.actuacionesIds || {}).some(Boolean)
-      if (alguna) return { ...prev, actuaciones: true }
+      if (prev.cronologia) return { ...prev, cronologia: false }
+      const alguna = Object.values(prev.cronologiaIds || {}).some(Boolean)
+      if (alguna) return { ...prev, cronologia: true }
       return {
         ...prev,
-        actuaciones: true,
-        actuacionesIds: Object.fromEntries(actuaciones.slice(0, 6).map((e) => [e.id, true])),
+        cronologia: true,
+        cronologiaIds: Object.fromEntries(entradas.map((e) => [e.id, true])),
       }
     })
   }
 
-  const toggleActuacion = (id) => {
+  const toggleEntrada = (id) => {
     setOpciones((prev) => ({
       ...prev,
-      actuacionesIds: { ...prev.actuacionesIds, [id]: !prev.actuacionesIds[id] },
-    }))
-  }
-
-  const toggleEtapas = () => {
-    setOpciones((prev) => {
-      if (prev.etapas) return { ...prev, etapas: false }
-      const alguna = Object.values(prev.etapasIds || {}).some(Boolean)
-      if (alguna) return { ...prev, etapas: true }
-      return { ...prev, etapas: true, etapasIds: seleccionInicialEtapas(etapas) }
-    })
-  }
-
-  const toggleEtapa = (id) => {
-    setOpciones((prev) => ({
-      ...prev,
-      etapasIds: { ...prev.etapasIds, [id]: !prev.etapasIds[id] },
+      cronologiaIds: { ...prev.cronologiaIds, [id]: !prev.cronologiaIds[id] },
     }))
   }
 
@@ -451,8 +397,7 @@ export default function InformeCliente({ casoId, onClose }) {
         situacion: true,
         situacionPartes: {
           estado: true,
-          etapa: !!frasesSituacion.etapa,
-          tarea: !!frasesSituacion.tarea,
+          ultima: !!frasesSituacion.ultima,
         },
       }
     })
@@ -465,71 +410,11 @@ export default function InformeCliente({ casoId, onClose }) {
     }))
   }
 
-  const bloqueEtapa = (etapa) => {
-    const tareasEtapa = tareasPorEtapa[etapa.id] || []
-    const fechaNotas = fechaNotasEtapa(etapa)
-    const esActual = etapa.estado === 'en_proceso'
-    const esCompletada = etapa.estado === 'completado'
-    return (
-      <div key={etapa.id} style={styles.timelineItem} className="timeline-item-print">
-        <div style={esActual
-          ? { ...styles.timelineIcon, backgroundColor: '#c9a84c18' }
-          : esCompletada
-            ? styles.timelineIcon
-            : { ...styles.timelineIcon, backgroundColor: '#dfe6e9' }}>
-          {esActual
-            ? <div style={styles.puntoActual} />
-            : esCompletada
-              ? <CheckCircle size={18} color="#00b894" />
-              : <div style={styles.puntoPendiente} />}
-        </div>
-        <div style={styles.timelineBody}>
-          <p style={styles.timelineNombre}>{etapa.nombre}</p>
-          {esActual && <p style={styles.badgeActual}>En curso</p>}
-          {etapa.estado === 'pendiente' && <p style={styles.badgePendiente}>Pendiente</p>}
-          {etapa.estado === 'omitido' && <p style={styles.badgePendiente}>Omitida</p>}
-          {esCompletada && etapa.fecha_completado && (
-            <p style={styles.timelineFecha}>Culminado el {formatearFecha(etapa.fecha_completado)}</p>
-          )}
-          {etapa.notas?.trim() && (
-            <div style={styles.notaBox}>
-              <p style={styles.subLabel}>Notas{fechaNotas ? ` · ${fechaNotas}` : ''}</p>
-              <p style={styles.timelineNotas}>{etapa.notas.trim()}</p>
-            </div>
-          )}
-          {tareasEtapa.length > 0 && (
-            <>
-              <p style={styles.subLabel}>Tareas</p>
-              <ul style={styles.tareasLista}>
-                {tareasEtapa.map((t) => {
-                  const fecha = fechaTarea(t)
-                  const esTareaActual = etapa.estado === 'en_proceso' && resumen.tareaActual?.id === t.id && !t.completado
-                  return (
-                    <li key={t.id} style={{ ...styles.tareaItem, fontWeight: esTareaActual ? 600 : 400 }}>
-                      <span style={styles.tareaCheck}>{t.completado ? '✓' : '○'}</span>
-                      <span style={{ color: t.completado ? '#8a94a6' : '#2d3436', flex: 1 }}>
-                        {t.titulo}
-                        {esTareaActual ? ' (actual)' : ''}
-                      </span>
-                      {fecha && <span style={styles.tareaFecha}>{fecha}</span>}
-                    </li>
-                  )
-                })}
-              </ul>
-            </>
-          )}
-        </div>
-      </div>
-    )
-  }
-
-  const actuacionesMarcadas = Object.values(opciones.actuacionesIds || {}).filter(Boolean).length
-  const etapasMarcadas = Object.values(opciones.etapasIds || {}).filter(Boolean).length
+  const entradasMarcadas = Object.values(opciones.cronologiaIds || {}).filter(Boolean).length
   const hayDescripcion = !!(caso.descripcion || '').trim()
   const textoSituacion = [
     opciones.situacionPartes?.estado ? frasesSituacion.estado : null,
-    opciones.situacionPartes?.etapa ? frasesSituacion.etapa : null,
-    opciones.situacionPartes?.tarea ? frasesSituacion.tarea : null,
+    opciones.situacionPartes?.ultima ? frasesSituacion.ultima : null,
   ].filter(Boolean).join(' ')
 
   return (
@@ -588,7 +473,7 @@ export default function InformeCliente({ casoId, onClose }) {
                 />
                 <span>
                   <strong>Situación actual</strong>
-                  <span style={styles.checkHint}>Elige las frases del recuadro</span>
+                  <span style={styles.checkHint}>Según la fecha más reciente</span>
                 </span>
               </label>
               {opciones.situacion && (
@@ -604,29 +489,16 @@ export default function InformeCliente({ casoId, onClose }) {
                       <span style={styles.radioFecha}>{frasesSituacion.estado}</span>
                     </span>
                   </label>
-                  {frasesSituacion.etapa && (
+                  {frasesSituacion.ultima && (
                     <label style={styles.parteOpcion}>
                       <input
                         type="checkbox"
-                        checked={!!opciones.situacionPartes.etapa}
-                        onChange={() => toggleParteSituacion('etapa')}
+                        checked={!!opciones.situacionPartes.ultima}
+                        onChange={() => toggleParteSituacion('ultima')}
                       />
                       <span style={{ minWidth: 0, flex: 1 }}>
-                        <span style={styles.actCheckTexto}>Etapa</span>
-                        <span style={styles.radioFecha}>{frasesSituacion.etapa}</span>
-                      </span>
-                    </label>
-                  )}
-                  {frasesSituacion.tarea && (
-                    <label style={styles.parteOpcion}>
-                      <input
-                        type="checkbox"
-                        checked={!!opciones.situacionPartes.tarea}
-                        onChange={() => toggleParteSituacion('tarea')}
-                      />
-                      <span style={{ minWidth: 0, flex: 1 }}>
-                        <span style={styles.actCheckTexto}>Tarea</span>
-                        <span style={styles.radioFecha}>{frasesSituacion.tarea}</span>
+                        <span style={styles.actCheckTexto}>Última fecha</span>
+                        <span style={styles.radioFecha}>{frasesSituacion.ultima}</span>
                       </span>
                     </label>
                   )}
@@ -643,121 +515,43 @@ export default function InformeCliente({ casoId, onClose }) {
               <span><strong>Avance del proceso</strong></span>
             </label>
 
-            <div style={{ ...styles.grupo, opacity: etapas.length ? 1 : 0.55 }}>
+            <div style={{ ...styles.grupo, opacity: entradas.length ? 1 : 0.55 }}>
               <label style={styles.grupoCabeza}>
                 <input
                   type="checkbox"
-                  checked={opciones.etapas && etapas.length > 0}
-                  disabled={etapas.length === 0}
-                  onChange={toggleEtapas}
+                  checked={opciones.cronologia && entradas.length > 0}
+                  disabled={entradas.length === 0}
+                  onChange={toggleCronologia}
                 />
                 <span>
-                  <strong>Etapas y tareas</strong>
+                  <strong>Actuaciones del proceso</strong>
                   <span style={styles.checkHint}>
-                    {etapas.length === 0
-                      ? 'No hay etapas'
-                      : `${etapasMarcadas} de ${etapas.length} en el informe`}
+                    {entradas.length === 0
+                      ? 'Todavía no hay actuaciones con fecha'
+                      : `${entradasMarcadas} de ${entradas.length} · de la más antigua a la más reciente`}
                   </span>
                 </span>
               </label>
-              {opciones.etapas && etapas.length > 0 && (
+              {opciones.cronologia && entradas.length > 0 && (
                 <div style={styles.grupoCuerpo}>
-                  {etapas.map((etapa) => (
-                    <label key={etapa.id} style={styles.etapaOpcion}>
+                  {entradas.map((entrada) => (
+                    <label key={entrada.id} style={styles.entradaOpcion}>
                       <input
                         type="checkbox"
-                        checked={!!opciones.etapasIds[etapa.id]}
-                        onChange={() => toggleEtapa(etapa.id)}
-                      />
-                      <span
-                        style={{ ...styles.etapaMarca, backgroundColor: colorEstadoEtapa[etapa.estado] || '#b2bec3' }}
+                        checked={!!opciones.cronologiaIds[entrada.id]}
+                        onChange={() => toggleEntrada(entrada.id)}
                       />
                       <span style={{ minWidth: 0, flex: 1 }}>
-                        <span style={styles.actCheckTexto}>{etapa.nombre}</span>
-                        <span style={styles.radioFecha}>{estadoEtapaLabel[etapa.estado] || etapa.estado}</span>
+                        <span style={styles.entradaFecha}>
+                          {formatearFecha(entrada.fecha)} · {entrada.etiqueta}
+                        </span>
+                        <span style={styles.actCheckTexto}>{entrada.titulo}</span>
                       </span>
                     </label>
                   ))}
                 </div>
               )}
             </div>
-
-            <label style={{ ...styles.checkRow, opacity: gestiones.length ? 1 : 0.55 }}>
-              <input
-                type="checkbox"
-                checked={opciones.ultimaGestion && gestiones.length > 0}
-                disabled={gestiones.length === 0}
-                onChange={() => patchOpciones({ ultimaGestion: !opciones.ultimaGestion })}
-              />
-              <span>
-                <strong>Última gestión</strong>
-                {gestiones.length === 0 && <span style={styles.checkHint}>No hay gestiones registradas</span>}
-              </span>
-            </label>
-            {opciones.ultimaGestion && gestiones.length > 0 && (
-              <div style={styles.subOpciones}>
-                {gestiones.map((g) => {
-                  const activa = (opciones.gestionId || gestionSeleccionada?.id) === g.id
-                  return (
-                    <label key={g.id} style={{ ...styles.radioCard, ...(activa ? styles.radioCardOn : {}) }}>
-                      <input
-                        type="radio"
-                        name="gestion"
-                        checked={activa}
-                        onChange={() => patchOpciones({ gestionId: g.id })}
-                      />
-                      <span style={{ minWidth: 0 }}>
-                        <span style={styles.radioFecha}>{formatearFecha(g.fecha)} · {g.detalle}</span>
-                        <span style={styles.radioTitulo}>{g.titulo}</span>
-                      </span>
-                    </label>
-                  )
-                })}
-              </div>
-            )}
-
-            <label style={{ ...styles.checkRow, opacity: actuaciones.length ? 1 : 0.55 }}>
-              <input
-                type="checkbox"
-                checked={opciones.actuaciones && actuaciones.length > 0}
-                disabled={actuaciones.length === 0}
-                onChange={toggleActuaciones}
-              />
-              <span>
-                <strong>Actuaciones</strong>
-                <span style={styles.checkHint}>
-                  {actuaciones.length === 0
-                    ? 'No hay actuaciones'
-                    : `${actuacionesMarcadas} de ${actuaciones.length} en el informe`}
-                </span>
-              </span>
-            </label>
-            {opciones.actuaciones && actuaciones.length > 0 && (
-              <button
-                type="button"
-                style={styles.btnLista}
-                onClick={() => patchOpciones({ mostrarListaActuaciones: !opciones.mostrarListaActuaciones })}
-              >
-                {opciones.mostrarListaActuaciones ? 'Ocultar lista' : 'Elegir cuáles'}
-              </button>
-            )}
-            {opciones.actuaciones && opciones.mostrarListaActuaciones && (
-              <div style={styles.listaActuaciones}>
-                {actuaciones.map((a) => (
-                  <label key={a.id} style={styles.actCheck}>
-                    <input
-                      type="checkbox"
-                      checked={!!opciones.actuacionesIds[a.id]}
-                      onChange={() => toggleActuacion(a.id)}
-                    />
-                    <span style={{ minWidth: 0, flex: 1 }}>
-                      <span style={styles.actCheckTexto}>{a.descripcion}</span>
-                      <span style={styles.radioFecha}>{formatearFecha(a.creado_en)}</span>
-                    </span>
-                  </label>
-                ))}
-              </div>
-            )}
 
             <label style={{ ...styles.checkRow, opacity: proximaAudiencia ? 1 : 0.55 }}>
               <input
@@ -862,51 +656,35 @@ export default function InformeCliente({ casoId, onClose }) {
         </div>
         )}
 
-        {opciones.ultimaGestion && gestionSeleccionada && (
-          <div style={styles.gestionBox} className="gestion-box-print bloque-print">
-            <p style={styles.gestionLabel}>Última gestión</p>
-            <p style={styles.gestionMeta}>
-              {formatearFecha(gestionSeleccionada.fecha)} · {gestionSeleccionada.detalle}
-            </p>
-            <p style={styles.gestionTexto}>{gestionSeleccionada.titulo}</p>
-          </div>
-        )}
-
-        {opciones.etapas && etapasInforme.length > 0 && (
+        {opciones.cronologia && entradasVisibles.length > 0 && (
           <>
-            <h3 style={styles.sectionTitle}>Etapas del proceso</h3>
-            <div style={styles.timeline}>
-              {etapasInforme.map((etapa) => bloqueEtapa(etapa))}
-            </div>
-          </>
-        )}
-        {opciones.etapas && etapas.length === 0 && (
-          <>
-            <h3 style={styles.sectionTitle}>Etapas del proceso</h3>
-            <p style={styles.empty}>
-              El proceso fue aperturado. A medida que avancen las gestiones, aquí se reflejarán los hitos cumplidos.
-            </p>
-          </>
-        )}
-
-        {actuacionesVisibles.length > 0 && (
-          <>
-            <h3 style={styles.sectionTitle}>Actuaciones recientes</h3>
-            <div style={styles.actList}>
-              {actuacionesVisibles.map((a) => (
-                <div key={a.id} style={styles.actRow} className="act-row-print">
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <p style={styles.actDesc}>{a.descripcion}</p>
-                    {a.tipo && a.tipo !== 'otro' && (
-                      <p style={styles.actTipo}>{tipoActuacion[a.tipo] || a.tipo.replace(/_/g, ' ')}</p>
-                    )}
+            <h3 style={styles.sectionTitle}>Actuaciones del proceso</h3>
+            <div style={styles.cronoList}>
+              {entradasVisibles.map((entrada, indice) => (
+                <div
+                  key={entrada.id}
+                  style={{
+                    ...styles.cronoRow,
+                    borderBottom: indice === entradasVisibles.length - 1 ? 'none' : '1px solid #eef1f4',
+                  }}
+                  className="crono-row-print"
+                >
+                  <p style={styles.cronoFecha}>{formatearFecha(entrada.fecha)}</p>
+                  <div style={{ minWidth: 0 }}>
+                    <p style={styles.cronoEtiqueta}>{entrada.etiqueta}</p>
+                    <p style={styles.cronoTexto}>{entrada.titulo}</p>
                   </div>
-                  <span style={styles.actFecha}>
-                    {new Date(a.creado_en).toLocaleDateString('es-CO')}
-                  </span>
                 </div>
               ))}
             </div>
+          </>
+        )}
+        {opciones.cronologia && entradas.length === 0 && (
+          <>
+            <h3 style={styles.sectionTitle}>Actuaciones del proceso</h3>
+            <p style={styles.empty}>
+              El proceso fue aperturado. A medida que se registren las actuaciones, aquí quedarán en orden de fecha.
+            </p>
           </>
         )}
 
@@ -1059,6 +837,25 @@ const styles = {
     cursor: 'pointer',
     fontSize: '12px',
     color: '#1a1a2e',
+  },
+  entradaOpcion: {
+    display: 'flex',
+    gap: '8px',
+    alignItems: 'flex-start',
+    padding: '8px 10px',
+    borderRadius: '8px',
+    backgroundColor: '#fff',
+    borderLeft: '3px solid #1a1a2e',
+    cursor: 'pointer',
+    fontSize: '12px',
+    color: '#1a1a2e',
+  },
+  entradaFecha: {
+    display: 'block',
+    fontSize: '11px',
+    fontWeight: 700,
+    color: '#1a1a2e',
+    marginBottom: '2px',
   },
   etapaMarca: {
     width: '8px',
@@ -1342,6 +1139,43 @@ const styles = {
     whiteSpace: 'nowrap',
   },
 
+  cronoList: {
+    display: 'flex',
+    flexDirection: 'column',
+    marginBottom: '22px',
+    border: '1px solid #e8ecf0',
+    borderRadius: '10px',
+    overflow: 'hidden',
+  },
+  cronoRow: {
+    display: 'grid',
+    gridTemplateColumns: '108px 1fr',
+    gap: '12px',
+    padding: '12px 14px',
+    alignItems: 'start',
+  },
+  cronoFecha: {
+    margin: 0,
+    fontSize: '12px',
+    fontWeight: 700,
+    color: '#1a1a2e',
+  },
+  cronoEtiqueta: {
+    margin: '0 0 4px',
+    fontSize: '11px',
+    fontWeight: 700,
+    letterSpacing: '0.04em',
+    textTransform: 'uppercase',
+    color: '#c9a84c',
+  },
+  cronoTexto: {
+    margin: 0,
+    fontSize: '13px',
+    color: '#2d3436',
+    lineHeight: 1.45,
+    whiteSpace: 'pre-wrap',
+    wordBreak: 'break-word',
+  },
   actList: { display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '22px' },
   actRow: {
     display: 'flex', gap: '12px', alignItems: 'flex-start',
