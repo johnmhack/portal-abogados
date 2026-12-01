@@ -62,18 +62,37 @@ function tiempoEntrada(valor) {
   return Number.isNaN(d.getTime()) ? null : d.getTime()
 }
 
+function notasPropiasEtapa(etapa) {
+  const notas = (etapa.notas || '').trim()
+  if (!notas) return ''
+  const rel = etapa.template_stages
+  const plantilla = (Array.isArray(rel) ? rel[0]?.descripcion : rel?.descripcion || '').trim()
+  if (plantilla && notas === plantilla) return ''
+  return notas
+}
+
 function entradasDelCaso(eventos, tareasLista, etapasLista, audienciasPasadas) {
   const nombreEtapa = {}
   etapasLista.forEach((e) => { nombreEtapa[e.id] = e.nombre })
   const items = []
 
+  const tareasPorEtapa = {}
+  tareasLista.forEach((t) => {
+    if (!t.stage_id || !(t.titulo || '').trim()) return
+    if (!tareasPorEtapa[t.stage_id]) tareasPorEtapa[t.stage_id] = []
+    tareasPorEtapa[t.stage_id].push(t)
+  })
+
   etapasLista.forEach((e) => {
     const nombre = (e.nombre || '').trim()
     if (!nombre) return
-    const notas = (e.notas || '').trim()
+    const notas = notasPropiasEtapa(e)
+    const tieneTareas = (tareasPorEtapa[e.id] || []).length > 0
+    if (!notas && !tieneTareas && !e.fecha) return
+    if (!notas && !e.fecha) return
     items.push({
       id: `etapa-${e.id}`,
-      fecha: e.fecha || e.fecha_completado || e.creado_en || null,
+      fecha: e.fecha || null,
       orden: e.orden ?? 0,
       titulo: notas ? `${nombre}. ${notas}` : nombre,
       etiqueta: 'Etapa',
@@ -161,11 +180,19 @@ export default function InformeCliente({ casoId, onClose }) {
     }
 
     const [{ data: etapasData }, { data: tareasData }, { data: eventosData }, { data: auds }] = await Promise.all([
-      supabase
-        .from('case_stages')
-        .select('*')
-        .eq('case_id', casoId)
-        .order('orden', { ascending: true }),
+      (async () => {
+        const conPlantilla = await supabase
+          .from('case_stages')
+          .select('*, template_stages(descripcion)')
+          .eq('case_id', casoId)
+          .order('orden', { ascending: true })
+        if (!conPlantilla.error) return conPlantilla
+        return supabase
+          .from('case_stages')
+          .select('*')
+          .eq('case_id', casoId)
+          .order('orden', { ascending: true })
+      })(),
       supabase
         .from('tasks')
         .select('id, titulo, completado, stage_id, creado_en, fecha_completado')
