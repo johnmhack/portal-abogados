@@ -3,7 +3,8 @@ import { supabase } from '../supabase'
 import { Download, Calendar, Mail } from 'lucide-react'
 import html2pdf from 'html2pdf.js'
 import { CONTACTO_DESPACHO, lineaContactoDespacho } from '../lib/contactoDespacho'
-import { notificarInformeCliente } from '../lib/notifyDocument'
+import { notificarActuacionCliente, notificarInformeCliente } from '../lib/notifyDocument'
+import { insertarDocumento } from '../lib/documentos'
 
 const statusLabel = {
   activo: 'Activo',
@@ -424,16 +425,67 @@ export default function InformeCliente({ casoId, onClose }) {
         return
       }
       const pdfBase64 = await blobABase64(listo.blob)
-      const res = await notificarInformeCliente({
-        caseId: casoId,
-        pdfBase64,
-        nombre: listo.archivo,
-      })
+      let res
+      try {
+        res = await notificarInformeCliente({
+          caseId: casoId,
+          pdfBase64,
+          nombre: listo.archivo,
+        })
+      } catch (e) {
+        const msg = e?.message || String(e)
+        if (!/documento|nota o una tarea/i.test(msg)) throw e
+        res = await enviarInformeComoDocumento(listo)
+      }
       alert(`Informe enviado a ${res.sent_to}.`)
     } catch (e) {
       alert('No se pudo enviar el informe: ' + (e.message || e))
     } finally {
       setEnviandoPdf(false)
+    }
+  }
+
+  const enviarInformeComoDocumento = async (listo) => {
+    const path = `${casoId}/informes/${Date.now()}_${listo.archivo}`
+    const { error: upErr } = await supabase.storage.from('documentos').upload(path, listo.blob, {
+      contentType: 'application/pdf',
+    })
+    if (upErr) throw new Error(upErr.message)
+
+    const { data, error: dbErr } = await insertarDocumento({
+      case_id: casoId,
+      nombre: listo.archivo,
+      tipo_documento: 'application/pdf',
+      url: path,
+    })
+    let doc = Array.isArray(data) ? data[0] : data
+    if (dbErr || !doc?.id) {
+      const { data: hallado } = await supabase
+        .from('documents')
+        .select('id')
+        .eq('case_id', casoId)
+        .eq('url', path)
+        .maybeSingle()
+      doc = hallado
+    }
+    if (dbErr && !doc?.id) {
+      await supabase.storage.from('documentos').remove([path])
+      throw new Error(dbErr.message)
+    }
+    if (!doc?.id) {
+      await supabase.storage.from('documentos').remove([path])
+      throw new Error('No se pudo registrar el PDF para enviarlo.')
+    }
+
+    try {
+      return await notificarActuacionCliente({
+        caseId: casoId,
+        documentIds: [doc.id],
+        nota: 'Se adjunta el informe de avance del proceso.',
+      })
+    } finally {
+      await supabase.from('documents').delete().eq('id', doc.id)
+      await supabase.storage.from('documentos').remove([path])
     }
   }
 
