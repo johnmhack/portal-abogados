@@ -43,7 +43,7 @@ function frasesSituacionDe(casoData, entradas) {
       : 'El proceso se encuentra cerrado.')
     : 'El proceso se encuentra en trámite.'
 
-  const ultima = entradas.length ? entradas[entradas.length - 1] : null
+  const ultima = [...entradas].reverse().find((e) => formatearFecha(e.fecha)) || entradas[entradas.length - 1] || null
   const fecha = ultima ? formatearFecha(ultima.fecha) : null
   const ultimaTexto = ultima
     ? `Al ${fecha || 'la fecha más reciente'}, ${ultima.etiqueta}: ${ultima.titulo}`
@@ -52,17 +52,39 @@ function frasesSituacionDe(casoData, entradas) {
   return { estado, ultima: ultimaTexto }
 }
 
+function tiempoEntrada(valor) {
+  if (!valor) return null
+  const d = String(valor).length <= 10
+    ? new Date(`${valor}T12:00:00`)
+    : new Date(valor)
+  return Number.isNaN(d.getTime()) ? null : d.getTime()
+}
+
 function entradasDelCaso(eventos, tareasLista, etapasLista, audienciasPasadas) {
   const nombreEtapa = {}
   etapasLista.forEach((e) => { nombreEtapa[e.id] = e.nombre })
   const items = []
 
+  etapasLista.forEach((e) => {
+    const nombre = (e.nombre || '').trim()
+    if (!nombre) return
+    const notas = (e.notas || '').trim()
+    items.push({
+      id: `etapa-${e.id}`,
+      fecha: e.fecha || e.fecha_completado || e.creado_en || null,
+      orden: e.orden ?? 0,
+      titulo: notas ? `${nombre}. ${notas}` : nombre,
+      etiqueta: 'Etapa',
+    })
+  })
+
   eventos.forEach((e) => {
     const titulo = (e.descripcion || '').trim()
-    if (!titulo || !e.creado_en) return
+    if (!titulo) return
     items.push({
       id: `evt-${e.id}`,
-      fecha: e.creado_en,
+      fecha: e.creado_en || null,
+      orden: 0,
       titulo,
       etiqueta: tipoActuacion[e.tipo] || 'Actuación',
     })
@@ -70,41 +92,36 @@ function entradasDelCaso(eventos, tareasLista, etapasLista, audienciasPasadas) {
 
   tareasLista.forEach((t) => {
     const titulo = (t.titulo || '').trim()
-    const fecha = (t.completado && t.fecha_completado) || t.creado_en
-    if (!titulo || !fecha) return
+    if (!titulo) return
     items.push({
       id: `task-${t.id}`,
-      fecha,
+      fecha: t.fecha_completado || t.creado_en || null,
+      orden: 0,
       titulo,
       etiqueta: (t.stage_id && nombreEtapa[t.stage_id]) || 'Tarea',
     })
   })
 
-  etapasLista.forEach((e) => {
-    const titulo = (e.notas || '').trim()
-    const fecha = e.fecha || e.fecha_completado
-    if (!titulo || !fecha) return
-    items.push({
-      id: `nota-${e.id}`,
-      fecha,
-      titulo,
-      etiqueta: 'Nota',
-    })
-  })
-
   audienciasPasadas.forEach((a) => {
-    if (!a.fecha_hora) return
     const titulo = [a.titulo, a.lugar].filter(Boolean).join(' · ')
     if (!titulo) return
     items.push({
       id: `aud-${a.id}`,
-      fecha: a.fecha_hora,
+      fecha: a.fecha_hora || null,
+      orden: 0,
       titulo,
       etiqueta: 'Audiencia',
     })
   })
 
-  return items.sort((a, b) => new Date(a.fecha) - new Date(b.fecha))
+  return items.sort((a, b) => {
+    const ta = tiempoEntrada(a.fecha)
+    const tb = tiempoEntrada(b.fecha)
+    if (ta == null && tb == null) return (a.orden ?? 0) - (b.orden ?? 0)
+    if (ta == null) return 1
+    if (tb == null) return -1
+    return ta - tb
+  })
 }
 
 export default function InformeCliente({ casoId, onClose }) {
@@ -543,7 +560,7 @@ export default function InformeCliente({ casoId, onClose }) {
                       />
                       <span style={{ minWidth: 0, flex: 1 }}>
                         <span style={styles.entradaFecha}>
-                          {formatearFecha(entrada.fecha)} · {entrada.etiqueta}
+                          {formatearFecha(entrada.fecha) || 'Sin fecha'} · {entrada.etiqueta}
                         </span>
                         <span style={styles.actCheckTexto}>{entrada.titulo}</span>
                       </span>
@@ -669,7 +686,7 @@ export default function InformeCliente({ casoId, onClose }) {
                   }}
                   className="crono-row-print"
                 >
-                  <p style={styles.cronoFecha}>{formatearFecha(entrada.fecha)}</p>
+                  <p style={styles.cronoFecha}>{formatearFecha(entrada.fecha) || 'Sin fecha'}</p>
                   <div style={{ minWidth: 0 }}>
                     <p style={styles.cronoEtiqueta}>{entrada.etiqueta}</p>
                     <p style={styles.cronoTexto}>{entrada.titulo}</p>
