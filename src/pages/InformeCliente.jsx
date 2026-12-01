@@ -1,8 +1,9 @@
 import { useState, useEffect, useMemo } from 'react'
 import { supabase } from '../supabase'
-import { Download, Calendar } from 'lucide-react'
+import { Download, Calendar, Mail } from 'lucide-react'
 import html2pdf from 'html2pdf.js'
 import { CONTACTO_DESPACHO, lineaContactoDespacho } from '../lib/contactoDespacho'
+import { notificarInformeCliente } from '../lib/notifyDocument'
 
 const statusLabel = {
   activo: 'Activo',
@@ -134,6 +135,7 @@ export default function InformeCliente({ casoId, onClose }) {
   const [opciones, setOpciones] = useState(null)
   const [loading, setLoading] = useState(true)
   const [generandoPdf, setGenerandoPdf] = useState(false)
+  const [enviandoPdf, setEnviandoPdf] = useState(false)
 
   const fetchDatos = async () => {
     setLoading(true)
@@ -299,31 +301,43 @@ export default function InformeCliente({ casoId, onClose }) {
     ? `${caso.juzgados.nombre}${caso.juzgados.ciudad ? ` (${caso.juzgados.ciudad})` : ''}`
     : null
 
-  const descargarPdf = async () => {
+  const ocupadoPdf = generandoPdf || enviandoPdf
+
+  const blobABase64 = (blob) => new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => {
+      const texto = String(reader.result || '')
+      const corte = texto.indexOf(',')
+      resolve(corte >= 0 ? texto.slice(corte + 1) : texto)
+    }
+    reader.onerror = () => reject(reader.error || new Error('No se pudo leer el PDF'))
+    reader.readAsDataURL(blob)
+  })
+
+  const crearPdfInforme = async () => {
     const fuente = document.getElementById('informe-cliente-contenido')
-    if (!fuente || generandoPdf) return
+    if (!fuente) return null
 
-    setGenerandoPdf(true)
+    const clone = fuente.cloneNode(true)
+    clone.querySelectorAll('.no-print, .pdf-omit').forEach((el) => el.remove())
+    clone.querySelectorAll('.print-only').forEach((el) => {
+      el.style.display = 'block'
+    })
+    clone.style.maxHeight = 'none'
+    clone.style.overflow = 'visible'
+    clone.style.boxShadow = 'none'
+    clone.style.borderRadius = '0'
+    clone.style.width = '720px'
+    clone.style.padding = '28px'
+    clone.style.background = '#fff'
+    clone.style.margin = '0'
+
+    const wrap = document.createElement('div')
+    wrap.style.cssText = 'position:fixed;left:-10000px;top:0;width:720px;background:#fff;z-index:-1;'
+    wrap.appendChild(clone)
+    document.body.appendChild(wrap)
+
     try {
-      const clone = fuente.cloneNode(true)
-      clone.querySelectorAll('.no-print, .pdf-omit').forEach((el) => el.remove())
-      clone.querySelectorAll('.print-only').forEach((el) => {
-        el.style.display = 'block'
-      })
-      clone.style.maxHeight = 'none'
-      clone.style.overflow = 'visible'
-      clone.style.boxShadow = 'none'
-      clone.style.borderRadius = '0'
-      clone.style.width = '720px'
-      clone.style.padding = '28px'
-      clone.style.background = '#fff'
-      clone.style.margin = '0'
-
-      const wrap = document.createElement('div')
-      wrap.style.cssText = 'position:fixed;left:-10000px;top:0;width:720px;background:#fff;z-index:-1;'
-      wrap.appendChild(clone)
-      document.body.appendChild(wrap)
-
       const clienteNombre = cliente
         ? `${cliente.nombre || ''} ${cliente.apellido || ''}`.trim()
         : 'Cliente'
@@ -336,7 +350,6 @@ export default function InformeCliente({ casoId, onClose }) {
 
       const worker = html2pdf()
         .set({
-          // Más margen inferior para que el contenido no invada el pie
           margin: [12, 12, 34, 12],
           filename: archivo,
           image: { type: 'jpeg', quality: 0.98 },
@@ -354,7 +367,6 @@ export default function InformeCliente({ casoId, onClose }) {
 
       for (let i = 1; i <= total; i++) {
         pdf.setPage(i)
-        // Cubre cualquier texto que se haya colado en la zona del pie
         pdf.setFillColor(255, 255, 255)
         pdf.rect(0, pageH - pieAlto, pageW, pieAlto, 'F')
 
@@ -373,12 +385,55 @@ export default function InformeCliente({ casoId, onClose }) {
         pdf.text(`${i} / ${total}`, pageW - 12, pageH - 6, { align: 'right' })
       }
 
-      await worker.save()
+      const blob = pdf.output('blob')
+      return { archivo, blob }
+    } finally {
       document.body.removeChild(wrap)
+    }
+  }
+
+  const descargarPdf = async () => {
+    if (ocupadoPdf) return
+    setGenerandoPdf(true)
+    try {
+      const listo = await crearPdfInforme()
+      if (!listo) return
+      const url = URL.createObjectURL(listo.blob)
+      const enlace = document.createElement('a')
+      enlace.href = url
+      enlace.download = listo.archivo
+      enlace.click()
+      URL.revokeObjectURL(url)
     } catch (e) {
       alert('No se pudo generar el PDF: ' + (e.message || e))
     } finally {
       setGenerandoPdf(false)
+    }
+  }
+
+  const enviarPdf = async () => {
+    if (ocupadoPdf) return
+    const sigue = window.confirm('Se enviará al correo del cliente el PDF tal como está en la vista previa.')
+    if (!sigue) return
+    setEnviandoPdf(true)
+    try {
+      const listo = await crearPdfInforme()
+      if (!listo) return
+      if (listo.blob.size > 8 * 1024 * 1024) {
+        alert('El PDF es demasiado grande para enviarlo por correo.')
+        return
+      }
+      const pdfBase64 = await blobABase64(listo.blob)
+      const res = await notificarInformeCliente({
+        caseId: casoId,
+        pdfBase64,
+        nombre: listo.archivo,
+      })
+      alert(`Informe enviado a ${res.sent_to}.`)
+    } catch (e) {
+      alert('No se pudo enviar el informe: ' + (e.message || e))
+    } finally {
+      setEnviandoPdf(false)
     }
   }
 
@@ -450,13 +505,22 @@ export default function InformeCliente({ casoId, onClose }) {
                 ...styles.btnImprimir,
                 backgroundColor: '#c9a84c',
                 color: '#1a1a2e',
-                opacity: generandoPdf ? 0.7 : 1,
+                opacity: ocupadoPdf ? 0.7 : 1,
               }}
               onClick={descargarPdf}
-              disabled={generandoPdf}
+              disabled={ocupadoPdf}
               title="Descarga el informe en PDF sin encabezados del navegador."
             >
               <Download size={16} /> {generandoPdf ? 'Generando PDF...' : 'Descargar PDF'}
+            </button>
+            <button
+              type="button"
+              style={{ ...styles.btnEnviar, opacity: ocupadoPdf ? 0.7 : 1 }}
+              onClick={enviarPdf}
+              disabled={ocupadoPdf}
+              title="Envía al correo del cliente el PDF de la vista previa."
+            >
+              <Mail size={16} /> {enviandoPdf ? 'Enviando...' : 'Enviar'}
             </button>
             <button style={styles.btnCerrarClaro} onClick={onClose} type="button">✕</button>
           </div>
@@ -1050,6 +1114,12 @@ const styles = {
   btnImprimir: {
     display: 'flex', alignItems: 'center', gap: '6px',
     backgroundColor: '#1a1a2e', color: '#c9a84c', border: 'none',
+    padding: '8px 16px', borderRadius: '8px', cursor: 'pointer',
+    fontWeight: 600, fontSize: '13px',
+  },
+  btnEnviar: {
+    display: 'flex', alignItems: 'center', gap: '6px',
+    backgroundColor: 'transparent', color: '#fff', border: '1px solid #c9a84c',
     padding: '8px 16px', borderRadius: '8px', cursor: 'pointer',
     fontWeight: 600, fontSize: '13px',
   },

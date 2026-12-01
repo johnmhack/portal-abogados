@@ -205,6 +205,103 @@ function documentoHtml(opts: {
     </tr>
   </table>
 </body>
+  </html>`
+}
+
+function nombrePdfSeguro(nombre: string) {
+  const limpio = (nombre || 'Informe')
+    .replace(/\.pdf$/i, '')
+    .replace(/[^\w.\-áéíóúñÁÉÍÓÚÑ]+/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_|_$/g, '')
+    .slice(0, 80)
+  return `${limpio || 'Informe'}.pdf`
+}
+
+function informeHtml(opts: {
+  nombreCliente: string
+  tituloCaso: string
+  radicado: string | null
+  fechaRegistro: string
+  logoSrc: string
+}) {
+  const nombre = escapeHtml(opts.nombreCliente)
+  const proceso = escapeHtml(
+    opts.radicado ? `${opts.tituloCaso} / ${opts.radicado}` : opts.tituloCaso,
+  )
+  const fecha = escapeHtml(opts.fechaRegistro)
+  const filas = [
+    filaDetalle('Proceso', proceso),
+    filaDetalle('Documento', 'Informe de avance del proceso (PDF)'),
+    filaDetalle('Fecha', fecha, true),
+  ]
+
+  return `<!DOCTYPE html>
+<html lang="es">
+<body style="margin:0;padding:0;background:#eef0f4;font-family:Georgia,Times,'Times New Roman',serif;">
+  <table width="100%" cellpadding="0" cellspacing="0" style="background:#eef0f4;padding:28px 12px;">
+    <tr>
+      <td align="center">
+        <table width="600" cellpadding="0" cellspacing="0" style="background:#ffffff;border-radius:14px;overflow:hidden;max-width:600px;border:1px solid #e6e8ee;">
+          <tr>
+            <td style="background:#0c1630;padding:26px 32px 12px;">
+              <table cellpadding="0" cellspacing="0">
+                <tr>
+                  <td style="vertical-align:middle;padding-right:16px;">
+                    <img src="${opts.logoSrc}" width="78" alt="SAR Consultores Integrales" style="display:block;border:0;outline:none;height:auto;max-width:78px;"/>
+                  </td>
+                  <td style="vertical-align:middle;border-left:1px solid #c9a84c;padding-left:16px;">
+                    <p style="margin:0;color:#c9a84c;font-family:Arial,Helvetica,sans-serif;font-size:11px;letter-spacing:0.18em;text-transform:uppercase;font-weight:700;">SAR Consultores Integrales</p>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+          <tr>
+            <td style="background:#0c1630;padding:8px 32px 28px;">
+              <h1 style="margin:0;color:#ffffff;font-size:26px;line-height:1.3;font-weight:400;">Informe de avance del proceso</h1>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:28px 32px 8px;color:#2d3436;font-size:15px;line-height:1.65;font-family:Arial,Helvetica,sans-serif;">
+              <p style="margin:0 0 10px;font-weight:700;color:#1a1a2e;">Estimado(a) ${nombre}:</p>
+              <p style="margin:0 0 18px;">Le enviamos el informe de avance de su proceso, con el estado y las actuaciones registradas hasta la fecha. El documento va adjunto a este correo.</p>
+              <table width="100%" cellpadding="0" cellspacing="0" style="background:#f8f5ec;border-radius:8px;">
+                <tr>
+                  <td style="padding:8px 20px 8px 18px;">
+                    <table width="100%" cellpadding="0" cellspacing="0">
+                      ${filas.join('')}
+                    </table>
+                  </td>
+                </tr>
+              </table>
+              <p style="margin:18px 0 22px;">Continuaremos realizando el seguimiento jurídico de su proceso y le mantendremos informado(a) sobre las actuaciones relevantes.</p>
+              <table cellpadding="0" cellspacing="0">
+                <tr>
+                  <td style="border-left:3px solid #c9a84c;padding:2px 0 2px 14px;">
+                    <p style="margin:0;font-weight:700;color:#1a1a2e;font-style:italic;">Cordialmente,</p>
+                    <p style="margin:4px 0 0;color:#1a1a2e;font-style:italic;">Despacho Jurídico — SAR Consultores Integrales</p>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:18px 32px 12px;font-size:11px;color:#95a5a6;font-family:Arial,Helvetica,sans-serif;font-style:italic;">
+              Notificación automática del sistema de seguimiento de procesos. Si tiene alguna inquietud, comuníquese con nuestro despacho.
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:0 32px 28px;font-size:10px;line-height:1.5;color:#95a5a6;font-family:Arial,Helvetica,sans-serif;border-top:1px solid #eef0f3;">
+              <p style="margin:14px 0 8px;font-weight:700;letter-spacing:0.04em;text-transform:uppercase;color:#7f8c8d;">Aviso legal</p>
+              <p style="margin:0 0 8px;">Este mensaje es confidencial y puede contener información privilegiada. Su uso o divulgación está prohibido para personas distintas de su destinatario. Si ha recibido esta comunicación por error, por favor, elimine su contenido y notifique inmediatamente al remitente.</p>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
 </html>`
 }
 
@@ -296,6 +393,10 @@ Deno.serve(async (req) => {
     const nombreArchivo = typeof body.nombre === 'string' ? body.nombre : null
     const urlArchivo = typeof body.url === 'string' ? body.url : null
     const nota = typeof body.nota === 'string' ? body.nota.trim() : ''
+    const informePdf = typeof body.informe_pdf === 'string'
+      ? body.informe_pdf.replace(/\s/g, '')
+      : ''
+    const esInforme = informePdf.length > 0
     const tareas = Array.isArray(body.tareas)
       ? body.tareas.map((t) => (typeof t === 'string' ? t.trim() : String(t?.titulo || '').trim())).filter(Boolean)
       : []
@@ -354,7 +455,7 @@ Deno.serve(async (req) => {
       if (uno) docs.push(uno)
     }
 
-    if (!docs.length && !nota && !tareas.length) {
+    if (!docs.length && !nota && !tareas.length && !esInforme) {
       throw new Error(
         'Seleccione al menos un documento, una nota o una tarea' +
           (documentIds[0] ? ` (id=${documentIds[0]})` : '') +
@@ -383,6 +484,76 @@ Deno.serve(async (req) => {
     const cliente = Array.isArray(caso.clients) ? caso.clients[0] : caso.clients
     const correo = (cliente?.correo || '').trim()
     if (!correo) throw new Error('El cliente no tiene correo registrado')
+
+    if (esInforme) {
+      const aprox = Math.floor(informePdf.length * 3 / 4)
+      if (aprox <= 0 || aprox > MAX_ATTACH_BYTES) {
+        throw new Error('El PDF del informe es demasiado grande para enviarlo por correo.')
+      }
+
+      const apiKeyInforme = Deno.env.get('RESEND_API_KEY')
+      if (!apiKeyInforme) throw new Error('Falta RESEND_API_KEY en los secretos de Supabase')
+
+      const fromInforme = Deno.env.get('RESEND_FROM') || 'SAR Consultores Integrales <onboarding@resend.dev>'
+      const nombreClienteInforme = `${cliente?.nombre || ''} ${cliente?.apellido || ''}`.trim() || 'cliente'
+      const tituloCasoInforme = caso.titulo || 'su proceso'
+      const logoInforme = logoPngBase64()
+      const logoSrcInforme = logoInforme
+        ? 'cid:logo-sar'
+        : (Deno.env.get('EMAIL_LOGO_URL') || 'https://portal-abogadossar.vercel.app/logo-sar.png')
+      const filename = nombrePdfSeguro(typeof body.informe_nombre === 'string' ? body.informe_nombre : 'Informe.pdf')
+      const attachmentsInforme: Record<string, string>[] = []
+      if (logoInforme) {
+        attachmentsInforme.push({
+          filename: 'logo-sar.png',
+          content: logoInforme,
+          content_id: 'logo-sar',
+          content_type: 'image/png',
+        })
+      }
+      attachmentsInforme.push({
+        filename,
+        content: informePdf,
+        content_type: 'application/pdf',
+      })
+
+      const resInforme = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${apiKeyInforme}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          from: fromInforme,
+          to: [correo],
+          subject: `Informe de avance del proceso — ${tituloCasoInforme}`,
+          html: informeHtml({
+            nombreCliente: nombreClienteInforme,
+            tituloCaso: tituloCasoInforme,
+            radicado: caso.numero_radicado || null,
+            fechaRegistro: fechaDdMmYyyy(null),
+            logoSrc: logoSrcInforme,
+          }),
+          attachments: attachmentsInforme,
+        }),
+      })
+
+      if (!resInforme.ok) {
+        const errBody = await resInforme.text()
+        throw new Error('Resend no pudo enviar el correo: ' + errBody)
+      }
+
+      return new Response(
+        JSON.stringify({
+          success: true,
+          sent_to: correo,
+          attached: true,
+          attached_count: 1,
+          omitted: [],
+        }),
+        { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      )
+    }
 
     const stageIdFinal = stageId || docs[0]?.stage_id
     let nombreEtapa: string | null = null

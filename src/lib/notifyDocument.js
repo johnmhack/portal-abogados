@@ -65,3 +65,11 @@ export async function notificarActuacionCliente({
     tareas,
   })
 }
+
+export async function notificarInformeCliente({ caseId, pdfBase64, nombre }) {
+  return invocarNotificacion({
+    case_id: caseId,
+    informe_pdf: pdfBase64,
+    informe_nombre: nombre,
+  })
+}
