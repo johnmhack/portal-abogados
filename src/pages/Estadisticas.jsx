@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo } from 'react'
 import { supabase } from '../supabase'
-import { Briefcase, TrendingUp, Calendar, Target, Download, Users, Printer } from 'lucide-react'
+import { Briefcase, TrendingUp, Calendar, Target, Download, Users, Printer, Clock } from 'lucide-react'
 
 const ESTADOS_CERRADOS = ['cerrado', 'ganado', 'perdido']
 
@@ -31,6 +31,88 @@ function inicioPeriodo(clave) {
 
 const etiqueta = (st) => (st || 'sin estado').replace(/_/g, ' ')
 const nombreCompleto = (u) => `${u?.nombre || ''} ${u?.apellido || ''}`.trim()
+
+function corteTresMeses() {
+  const d = new Date()
+  d.setMonth(d.getMonth() - 3)
+  return d
+}
+
+function mesesDesde(ms) {
+  const desde = new Date(ms)
+  const ahora = new Date()
+  let meses = (ahora.getFullYear() - desde.getFullYear()) * 12 + (ahora.getMonth() - desde.getMonth())
+  if (ahora.getDate() < desde.getDate()) meses -= 1
+  return Math.max(0, meses)
+}
+
+function textoQuietud(ms) {
+  const dias = Math.max(0, Math.floor((Date.now() - ms) / 86400000))
+  if (dias < 30) return dias === 1 ? '1 día' : `${dias} días`
+  const meses = mesesDesde(ms)
+  if (meses < 12) return meses === 1 ? '1 mes' : `${meses} meses`
+  const anios = Math.floor(meses / 12)
+  const resto = meses % 12
+  const aniosTxt = anios === 1 ? '1 año' : `${anios} años`
+  if (!resto) return aniosTxt
+  const restoTxt = resto === 1 ? '1 mes' : `${resto} meses`
+  return `${aniosTxt} y ${restoTxt}`
+}
+
+function marcarUltima(mapa, caseId, iso) {
+  if (!caseId || !iso) return
+  const t = new Date(iso).getTime()
+  if (Number.isNaN(t)) return
+  const prev = mapa.get(caseId)
+  if (prev == null || t > prev) mapa.set(caseId, t)
+}
+
+async function leerPorCasos(tabla, campos, ids) {
+  const filas = []
+  const LOTE = 60
+  const PAGE = 1000
+  for (let i = 0; i < ids.length; i += LOTE) {
+    const lote = ids.slice(i, i + LOTE)
+    let desde = 0
+    for (;;) {
+      const { data, error } = await supabase
+        .from(tabla)
+        .select(campos)
+        .in('case_id', lote)
+        .order('id', { ascending: true })
+        .range(desde, desde + PAGE - 1)
+      if (error) {
+        console.log(`quietos ${tabla}:`, error.message)
+        break
+      }
+      filas.push(...(data || []))
+      if (!data || data.length < PAGE) break
+      desde += PAGE
+    }
+  }
+  return filas
+}
+
+async function leerCasosParaQuietos() {
+  const filas = []
+  const PAGE = 1000
+  let desde = 0
+  for (;;) {
+    const { data, error } = await supabase
+      .from('cases')
+      .select('id, titulo, numero_radicado, status, creado_en, fecha_apertura, abogado_id, users!abogado_id(nombre, apellido)')
+      .order('id', { ascending: true })
+      .range(desde, desde + PAGE - 1)
+    if (error) {
+      console.log('quietos cases:', error.message)
+      break
+    }
+    filas.push(...(data || []))
+    if (!data || data.length < PAGE) break
+    desde += PAGE
+  }
+  return filas
+}
 
 function Donut({ data, total }) {
   const radio = 62
@@ -123,13 +205,14 @@ function BarrasHorizontales({ items, color }) {
   )
 }
 
-export default function Estadisticas() {
+export default function Estadisticas({ onAbrirCaso }) {
   const [periodo, setPeriodo] = useState('anio')
   const [abogadoId, setAbogadoId] = useState('')
   const [casos, setCasos] = useState([])
   const [abogados, setAbogados] = useState([])
   const [avancePorCaso, setAvancePorCaso] = useState({})
   const [audiencias, setAudiencias] = useState([])
+  const [quietos, setQuietos] = useState([])
   const [clientes, setClientes] = useState(0)
   const [loading, setLoading] = useState(true)
 
@@ -146,7 +229,7 @@ export default function Estadisticas() {
       .order('creado_en', { ascending: false })
     if (desde) qCasos = qCasos.gte('creado_en', desde.toISOString())
 
-    const [{ data: casosData }, { data: equipo }, { count: totalClientes }, { data: auds }] = await Promise.all([
+    const [{ data: casosData }, { data: equipo }, { count: totalClientes }, { data: auds }, casosTodos] = await Promise.all([
       qCasos,
       supabase.from('users').select('id, nombre, apellido, rol').in('rol', ['abogado', 'socio', 'admin']).order('nombre'),
       supabase.from('clients').select('id', { count: 'exact', head: true }),
@@ -158,6 +241,7 @@ export default function Estadisticas() {
         .neq('estado', 'cancelada')
         .order('fecha_hora', { ascending: true })
         .limit(50),
+      leerCasosParaQuietos(),
     ])
 
     const lista = casosData || []
@@ -185,6 +269,47 @@ export default function Estadisticas() {
       }
     }
     setAvancePorCaso(avance)
+
+    const corte = corteTresMeses()
+    const candidatos = (casosTodos || []).filter(c => {
+      if (ESTADOS_CERRADOS.includes(c.status)) return false
+      const base = new Date(c.fecha_apertura || c.creado_en || 0)
+      return !Number.isNaN(base.getTime()) && base.getTime() <= corte.getTime()
+    })
+    const idsQuietos = candidatos.map(c => c.id)
+    const ultima = new Map()
+    for (const c of candidatos) {
+      marcarUltima(ultima, c.id, c.fecha_apertura || c.creado_en)
+    }
+    if (idsQuietos.length > 0) {
+      const [eventos, documentos, tareas, etapas, audsCaso] = await Promise.all([
+        leerPorCasos('events', 'id, case_id, creado_en', idsQuietos),
+        leerPorCasos('documents', 'id, case_id, creado_en', idsQuietos),
+        leerPorCasos('tasks', 'id, case_id, creado_en, fecha_completado', idsQuietos),
+        leerPorCasos('case_stages', 'id, case_id, fecha_completado', idsQuietos),
+        leerPorCasos('audiencias', 'id, case_id, fecha_hora, estado', idsQuietos),
+      ])
+      for (const e of eventos) marcarUltima(ultima, e.case_id, e.creado_en)
+      for (const d of documentos) marcarUltima(ultima, d.case_id, d.creado_en)
+      for (const t of tareas) {
+        marcarUltima(ultima, t.case_id, t.creado_en)
+        marcarUltima(ultima, t.case_id, t.fecha_completado)
+      }
+      for (const e of etapas) marcarUltima(ultima, e.case_id, e.fecha_completado)
+      const ahoraMs = Date.now()
+      for (const a of audsCaso) {
+        if (a.estado === 'cancelada') continue
+        const cuando = a.fecha_hora ? new Date(a.fecha_hora).getTime() : NaN
+        if (Number.isNaN(cuando) || cuando > ahoraMs) continue
+        marcarUltima(ultima, a.case_id, a.fecha_hora)
+      }
+    }
+    const corteMs = corte.getTime()
+    const listaQuietos = candidatos
+      .map(c => ({ ...c, ultimaActividad: ultima.get(c.id) || null }))
+      .filter(c => c.ultimaActividad != null && c.ultimaActividad <= corteMs)
+      .sort((a, b) => a.ultimaActividad - b.ultimaActividad)
+    setQuietos(listaQuietos)
     setLoading(false)
   }
 
@@ -201,6 +326,11 @@ export default function Estadisticas() {
   const audienciasFiltradas = useMemo(
     () => (abogadoId ? audiencias.filter(a => a.cases?.abogado_id === abogadoId) : audiencias),
     [audiencias, abogadoId]
+  )
+
+  const quietosFiltrados = useMemo(
+    () => (abogadoId ? quietos.filter(c => c.abogado_id === abogadoId) : quietos),
+    [quietos, abogadoId]
   )
 
   const resumen = useMemo(() => {
@@ -389,6 +519,63 @@ export default function Estadisticas() {
             })}
           </div>
 
+          <div style={{ ...styles.card, ...styles.cardAlerta }}>
+            <div style={styles.cardHead}>
+              <h3 style={{ ...styles.cardTitle, display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <Clock size={16} color="#d63031" />
+                Procesos quietos
+              </h3>
+              <span style={styles.cardTagAlerta}>
+                {quietosFiltrados.length} {quietosFiltrados.length === 1 ? 'proceso' : 'procesos'}
+              </span>
+            </div>
+            <p style={styles.quietosNota}>
+              Procesos abiertos sin actuaciones, documentos, tareas ni audiencias en los últimos tres meses.
+              Revisa la cartera abierta completa y respeta el filtro de abogado.
+            </p>
+            {quietosFiltrados.length === 0 ? (
+              <p style={styles.empty}>Ningún proceso abierto lleva tres meses sin movimiento.</p>
+            ) : (
+              <div style={{ ...styles.tabla, ...styles.quietosLista }} className="quietos-list-print">
+                <div style={styles.tablaQuietosHead}>
+                  <span>Proceso</span>
+                  <span>Abogado</span>
+                  <span>Estado</span>
+                  <span>Última actividad</span>
+                  <span>Tiempo quieto</span>
+                </div>
+                {quietosFiltrados.map(c => (
+                  <div
+                    key={c.id}
+                    className="quieto-fila"
+                    style={styles.tablaQuietosFila}
+                    role="button"
+                    tabIndex={0}
+                    title="Abrir proceso"
+                    onClick={() => onAbrirCaso?.(c.id)}
+                    onKeyDown={e => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault()
+                        onAbrirCaso?.(c.id)
+                      }
+                    }}
+                  >
+                    <div style={{ minWidth: 0 }}>
+                      <p style={styles.quietosTitulo}>{c.titulo || 'Sin título'}</p>
+                      {c.numero_radicado && <p style={styles.quietosRadicado}>{c.numero_radicado}</p>}
+                    </div>
+                    <span style={styles.celda}>{c.users ? nombreCompleto(c.users) || 'Sin nombre' : 'Sin asignar'}</span>
+                    <span style={{ ...styles.celda, textTransform: 'capitalize' }}>{etiqueta(c.status)}</span>
+                    <span style={styles.celda}>
+                      {new Date(c.ultimaActividad).toLocaleDateString('es-CO', { dateStyle: 'medium' })}
+                    </span>
+                    <span style={styles.quietosTiempo}>{textoQuietud(c.ultimaActividad)}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
           <div style={styles.grid2}>
             <div style={styles.card}>
               <div style={styles.cardHead}>
@@ -485,6 +672,8 @@ export default function Estadisticas() {
       )}
 
       <style>{`
+        .quieto-fila { cursor: pointer; }
+        .quieto-fila:hover { background: #f8f9fb; }
         .print-only { display: none; }
         @media print {
           @page { margin: 12mm; size: A4; }
@@ -503,7 +692,8 @@ export default function Estadisticas() {
             -webkit-print-color-adjust: exact !important;
             print-color-adjust: exact !important;
           }
-          .aud-list-print {
+          .aud-list-print,
+          .quietos-list-print {
             max-height: none !important;
             overflow: visible !important;
           }
@@ -648,6 +838,54 @@ const styles = {
     background: '#f4f6f9',
     padding: '4px 9px',
     borderRadius: '20px',
+    whiteSpace: 'nowrap',
+  },
+  cardAlerta: { borderLeft: '3px solid #d63031' },
+  cardTagAlerta: {
+    fontSize: '11px',
+    fontWeight: 700,
+    color: '#d63031',
+    background: '#d6303114',
+    padding: '4px 9px',
+    borderRadius: '20px',
+    whiteSpace: 'nowrap',
+  },
+  quietosNota: { margin: '-6px 0 16px', fontSize: '12.5px', color: '#8a94a6', lineHeight: 1.45 },
+  quietosLista: { maxHeight: '420px', overflowY: 'auto' },
+  quietosRadicado: { margin: '2px 0 0', fontSize: '11.5px', color: '#8a94a6' },
+  quietosTiempo: { fontSize: '13px', fontWeight: 700, color: '#d63031' },
+  tablaQuietosHead: {
+    display: 'grid',
+    gridTemplateColumns: '1.7fr 1.2fr 0.8fr 1fr 0.9fr',
+    gap: '10px',
+    padding: '0 4px 10px',
+    borderBottom: '1px solid #eef0f4',
+    fontSize: '11px',
+    fontWeight: 700,
+    letterSpacing: '0.04em',
+    textTransform: 'uppercase',
+    color: '#8a94a6',
+    position: 'sticky',
+    top: 0,
+    background: '#fff',
+    zIndex: 1,
+  },
+  tablaQuietosFila: {
+    display: 'grid',
+    gridTemplateColumns: '1.7fr 1.2fr 0.8fr 1fr 0.9fr',
+    gap: '10px',
+    alignItems: 'center',
+    padding: '12px 4px',
+    borderBottom: '1px solid #f6f7f9',
+    borderRadius: '8px',
+  },
+  quietosTitulo: {
+    margin: 0,
+    fontSize: '13.5px',
+    fontWeight: 600,
+    color: '#0984e3',
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
     whiteSpace: 'nowrap',
   },
 

@@ -190,7 +190,15 @@ export default function DashboardAdmin({ session, userProfile }) {
 
         <div style={styles.content}>
           {activePage === 'dashboard' && <AdminDashboard />}
-          {activePage === 'estadisticas' && <Estadisticas />}
+          {activePage === 'estadisticas' && (
+            <Estadisticas
+              onAbrirCaso={(id) => {
+                setCasoInicialId(id)
+                setTabCasoInicial(null)
+                setActivePage('casos')
+              }}
+            />
+          )}
           {activePage === 'casos' && (
             <Casos
               session={session}
