@@ -1,0 +1,364 @@
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import { LOGO_SAR_PNG_BASE64 } from '../notify-document/logoSar.ts'
+import { CORREOS_AVISO_AUDIENCIA, correoRegistradoDelCliente } from '../_shared/correosAviso.ts'
+
+const corsHeaders = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers':
+    'authorization, x-client-info, apikey, content-type, x-supabase-api-version',
+  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+}
+
+const MS_HORA = 60 * 60 * 1000
+const MS_24H = 24 * MS_HORA
+const MS_3D = 72 * MS_HORA
+
+function escapeHtml(value: string) {
+  return (value || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+}
+
+function icsEscape(value: string) {
+  return (value || '')
+    .replace(/\\/g, '\\\\')
+    .replace(/\r\n|\n|\r/g, '\\n')
+    .replace(/,/g, '\\,')
+    .replace(/;/g, '\\;')
+}
+
+function icsUtc(date: Date) {
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return (
+    `${date.getUTCFullYear()}${pad(date.getUTCMonth() + 1)}${pad(date.getUTCDate())}` +
+    `T${pad(date.getUTCHours())}${pad(date.getUTCMinutes())}${pad(date.getUTCSeconds())}Z`
+  )
+}
+
+function foldIcsLine(line: string) {
+  if (line.length <= 73) return line
+  const parts = [line.slice(0, 73)]
+  let rest = line.slice(73)
+  while (rest.length) {
+    parts.push(' ' + rest.slice(0, 72))
+    rest = rest.slice(72)
+  }
+  return parts.join('\r\n')
+}
+
+function bytesToBase64(bytes: Uint8Array) {
+  let binary = ''
+  const chunk = 0x8000
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk))
+  }
+  return btoa(binary)
+}
+
+function rolDelToken(req: Request) {
+  const header = req.headers.get('Authorization') || ''
+  const token = header.replace(/^Bearer\s+/i, '').trim()
+  const parte = token.split('.')[1]
+  if (!parte) return ''
+  try {
+    const json = JSON.parse(atob(parte.replace(/-/g, '+').replace(/_/g, '/')))
+    return typeof json.role === 'string' ? json.role : ''
+  } catch {
+    return ''
+  }
+}
+
+function mismaMarca(marca: string | null, fecha: string) {
+  if (!marca) return false
+  const a = new Date(marca).getTime()
+  const b = new Date(fecha).getTime()
+  return Number.isFinite(a) && Number.isFinite(b) && Math.abs(a - b) < 1500
+}
+
+function fechaHoraBogota(iso: string) {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return ''
+  return new Intl.DateTimeFormat('es-CO', {
+    dateStyle: 'full',
+    timeStyle: 'short',
+    timeZone: 'America/Bogota',
+  }).format(d)
+}
+
+function citaIcs(opts: {
+  id: string
+  titulo: string
+  descripcion: string
+  lugar: string
+  inicio: Date
+  asistentes: string[]
+}) {
+  const fin = new Date(opts.inicio.getTime() + MS_HORA)
+  const asistentes = opts.asistentes.map((correo) =>
+    `ATTENDEE;ROLE=REQ-PARTICIPANT;RSVP=TRUE;PARTSTAT=NEEDS-ACTION:mailto:${correo}`
+  )
+  const lines = [
+    'BEGIN:VCALENDAR',
+    'PRODID:-//SAR Consultores Integrales//Audiencias//ES',
+    'VERSION:2.0',
+    'CALSCALE:GREGORIAN',
+    'METHOD:REQUEST',
+    'BEGIN:VEVENT',
+    `UID:audiencia-${opts.id}@abogadossar.com`,
+    `DTSTAMP:${icsUtc(new Date())}`,
+    `DTSTART:${icsUtc(opts.inicio)}`,
+    `DTEND:${icsUtc(fin)}`,
+    `SUMMARY:${icsEscape(opts.titulo)}`,
+    `DESCRIPTION:${icsEscape(opts.descripcion)}`,
+    `LOCATION:${icsEscape(opts.lugar || 'Por confirmar')}`,
+    'ORGANIZER;CN=SAR Consultores Integrales:mailto:contacto@abogadossar.com',
+    ...asistentes,
+    'STATUS:CONFIRMED',
+    `SEQUENCE:${Math.floor(Date.now() / 1000)}`,
+    'END:VEVENT',
+    'END:VCALENDAR',
+  ]
+  return lines.map(foldIcsLine).join('\r\n') + '\r\n'
+}
+
+function htmlAviso(opts: {
+  tituloAviso: string
+  intro: string
+  filas: string
+  logoSrc: string
+  nombre?: string
+}) {
+  return `<!DOCTYPE html>
+<html lang="es">
+<body style="margin:0;padding:0;background:#eef0f4;font-family:Georgia,Times,'Times New Roman',serif;">
+  <table width="100%" cellpadding="0" cellspacing="0" style="background:#eef0f4;padding:28px 12px;">
+    <tr><td align="center">
+      <table width="600" cellpadding="0" cellspacing="0" style="background:#ffffff;border-radius:14px;overflow:hidden;max-width:600px;border:1px solid #e6e8ee;">
+        <tr>
+          <td style="background:#0c1630;padding:26px 32px 12px;">
+            <img src="${opts.logoSrc}" width="78" alt="SAR Consultores Integrales" style="display:block;border:0;height:auto;max-width:78px;"/>
+          </td>
+        </tr>
+        <tr>
+          <td style="background:#0c1630;padding:8px 32px 28px;">
+            <h1 style="margin:0;color:#ffffff;font-size:26px;line-height:1.3;font-weight:400;">${escapeHtml(opts.tituloAviso)}</h1>
+          </td>
+        </tr>
+        <tr>
+          <td style="padding:28px 32px 28px;color:#2d3436;font-size:15px;line-height:1.65;font-family:Arial,Helvetica,sans-serif;">
+            <p style="margin:0 0 10px;font-weight:700;color:#1a1a2e;">${opts.nombre ? `Hola ${escapeHtml(opts.nombre)}:` : 'Hola:'}</p>
+            <p style="margin:0 0 18px;">${opts.intro}</p>
+            <table width="100%" cellpadding="0" cellspacing="0" style="background:#f8f5ec;border-radius:8px;">
+              <tr><td style="padding:8px 20px;">${opts.filas}</td></tr>
+            </table>
+            <p style="margin:18px 0 0;">El archivo adjunto actualiza la cita en el calendario.</p>
+          </td>
+        </tr>
+      </table>
+    </td></tr>
+  </table>
+</body>
+</html>`
+}
+
+function fila(etiqueta: string, valor: string) {
+  return `<p style="margin:8px 0;font-size:14px;"><strong>${etiqueta}:</strong> ${valor}</p>`
+}
+
+Deno.serve(async (req) => {
+  if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders })
+
+  try {
+    if (rolDelToken(req) !== 'service_role') {
+      return new Response(JSON.stringify({ success: false, error: 'No autorizado' }), {
+        status: 401,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      })
+    }
+
+    const supabaseUrl = Deno.env.get('SUPABASE_URL') ?? ''
+    const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
+    if (!serviceKey) throw new Error('Falta SUPABASE_SERVICE_ROLE_KEY')
+
+    const admin = createClient(supabaseUrl, serviceKey, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    })
+
+    const ahora = new Date()
+    const limite = new Date(ahora.getTime() + MS_3D)
+    const { data: filas, error } = await admin
+      .from('audiencias')
+      .select('id, case_id, titulo, descripcion, fecha_hora, lugar, juzgado, tipo, estado, notas, aviso_3d_para, aviso_24h_para, cases(titulo, numero_radicado, clients(nombre, apellido, correo))')
+      .gt('fecha_hora', ahora.toISOString())
+      .lte('fecha_hora', limite.toISOString())
+      .in('estado', ['programada', 'aplazada'])
+      .order('fecha_hora', { ascending: true })
+
+    if (error) throw new Error('Error al leer audiencias: ' + error.message)
+
+    const apiKey = Deno.env.get('RESEND_API_KEY')
+    if (!apiKey) throw new Error('Falta RESEND_API_KEY en los secretos de Supabase')
+    const from = Deno.env.get('RESEND_FROM') || 'SAR Consultores Integrales <onboarding@resend.dev>'
+    const logo = LOGO_SAR_PNG_BASE64 || null
+    const logoSrc = logo
+      ? 'cid:logo-sar'
+      : (Deno.env.get('EMAIL_LOGO_URL') || 'https://portal-abogadossar.vercel.app/logo-sar.png')
+    const correos = [...CORREOS_AVISO_AUDIENCIA]
+
+    const enviados: { id: string; tipo: string; titulo: string }[] = []
+    const errores: { id: string; error: string }[] = []
+
+    for (const aud of filas || []) {
+      const inicio = new Date(aud.fecha_hora)
+      const falta = inicio.getTime() - ahora.getTime()
+      if (!Number.isFinite(falta) || falta <= 0) continue
+
+      const dentro24 = falta <= MS_24H
+      const ya24 = mismaMarca(aud.aviso_24h_para, aud.fecha_hora)
+      const ya3 = mismaMarca(aud.aviso_3d_para, aud.fecha_hora)
+      const tipo = dentro24 ? '24h' : '3d'
+      if (dentro24 && ya24) continue
+      if (!dentro24 && ya3) continue
+
+      const caso = Array.isArray(aud.cases) ? aud.cases[0] : aud.cases
+      const clienteRel = Array.isArray(caso?.clients) ? caso.clients[0] : caso?.clients
+      const cliente = `${clienteRel?.nombre || ''} ${clienteRel?.apellido || ''}`.trim()
+      const tituloCaso = caso?.titulo || 'Caso'
+      const radicado = caso?.numero_radicado || ''
+      const lugar = [aud.juzgado, aud.lugar].filter(Boolean).join(' · ')
+      const cuando = fechaHoraBogota(aud.fecha_hora)
+      const modalidad = aud.tipo === 'virtual' ? 'Virtual' : 'Presencial'
+      const tituloAviso = dentro24
+        ? 'Audiencia en menos de 24 horas'
+        : 'Audiencia en los próximos 3 días'
+      const intro = dentro24
+        ? 'Falta menos de 24 horas para esta audiencia.'
+        : 'Faltan 3 días o menos para esta audiencia.'
+
+      const detalle = [
+        `Caso: ${tituloCaso}`,
+        radicado ? `Radicado: ${radicado}` : '',
+        cliente ? `Cliente: ${cliente}` : '',
+        `Fecha: ${cuando}`,
+        lugar ? `Lugar: ${lugar}` : '',
+        `Modalidad: ${modalidad}`,
+        aud.descripcion ? `Detalle: ${aud.descripcion}` : '',
+        aud.notas ? `Notas: ${aud.notas}` : '',
+      ].filter(Boolean).join('\n')
+
+      const ics = citaIcs({
+        id: aud.id,
+        titulo: `${aud.titulo || 'Audiencia'} — ${tituloCaso}`,
+        descripcion: detalle,
+        lugar,
+        inicio,
+        asistentes: correos,
+      })
+
+      const filasHtml = [
+        fila('Proceso', escapeHtml(radicado ? `${tituloCaso} / ${radicado}` : tituloCaso)),
+        fila('Audiencia', escapeHtml(aud.titulo || 'Audiencia')),
+        fila('Fecha y hora', escapeHtml(cuando)),
+        fila('Lugar', escapeHtml(lugar || 'Por confirmar')),
+        fila('Modalidad', escapeHtml(modalidad)),
+      ].join('')
+
+      const attachments: Record<string, string>[] = []
+      if (logo) {
+        attachments.push({
+          filename: 'logo-sar.png',
+          content: logo,
+          content_id: 'logo-sar',
+          content_type: 'image/png',
+        })
+      }
+      attachments.push({
+        filename: 'audiencia.ics',
+        content: bytesToBase64(new TextEncoder().encode(ics)),
+        content_type: 'text/calendar; charset=utf-8; method=REQUEST',
+      })
+
+      const res = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          from,
+          to: correos,
+          subject: `${tituloAviso} — ${aud.titulo || 'Audiencia'} — ${tituloCaso}`,
+          html: htmlAviso({ tituloAviso, intro, filas: filasHtml, logoSrc }),
+          attachments,
+        }),
+      })
+
+      if (!res.ok) {
+        errores.push({ id: aud.id, error: await res.text() })
+        continue
+      }
+
+      const correoCliente = correoRegistradoDelCliente(clienteRel?.correo)
+      if (correoCliente) {
+        const icsCliente = citaIcs({
+          id: aud.id,
+          titulo: `${aud.titulo || 'Audiencia'} — ${tituloCaso}`,
+          descripcion: detalle,
+          lugar,
+          inicio,
+          asistentes: [correoCliente],
+        })
+        const adjuntosCliente = attachments.map((adjunto) =>
+          adjunto.filename === 'audiencia.ics'
+            ? { ...adjunto, content: bytesToBase64(new TextEncoder().encode(icsCliente)) }
+            : adjunto
+        )
+        const resCliente = await fetch('https://api.resend.com/emails', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${apiKey}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            from,
+            to: [correoCliente],
+            subject: `${tituloAviso} — ${aud.titulo || 'Audiencia'} — ${tituloCaso}`,
+            html: htmlAviso({
+              tituloAviso,
+              intro,
+              filas: filasHtml,
+              logoSrc,
+              nombre: clienteRel?.nombre || '',
+            }),
+            attachments: adjuntosCliente,
+          }),
+        })
+        if (!resCliente.ok) {
+          errores.push({ id: aud.id, error: 'Aviso interno enviado. El del cliente no: ' + await resCliente.text() })
+        }
+      }
+
+      const marca: Record<string, string> = dentro24
+        ? { aviso_24h_para: aud.fecha_hora, aviso_3d_para: aud.fecha_hora }
+        : { aviso_3d_para: aud.fecha_hora }
+      const { error: marcaError } = await admin.from('audiencias').update(marca).eq('id', aud.id)
+      if (marcaError) {
+        errores.push({ id: aud.id, error: 'Correo enviado, no se pudo marcar: ' + marcaError.message })
+      }
+      enviados.push({ id: aud.id, tipo, titulo: aud.titulo || 'Audiencia' })
+    }
+
+    return new Response(JSON.stringify({ success: true, enviados, errores }), {
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    })
+  } catch (error) {
+    const message = error?.message || 'Error al revisar audiencias'
+    console.error('avisos-audiencias', message)
+    return new Response(JSON.stringify({ success: false, error: message }), {
+      status: 200,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    })
+  }
+})

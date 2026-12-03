@@ -66,6 +66,14 @@ export async function notificarActuacionCliente({
   })
 }
 
+export async function notificarAudienciaCorreo({ audienciaId, cancelar = false, esEdicion = false }) {
+  return invocarNotificacion({
+    audiencia_id: audienciaId,
+    cancelar,
+    es_edicion: esEdicion,
+  })
+}
+
 export async function notificarInformeCliente({ caseId, pdfBase64, nombre }) {
   return invocarNotificacion({
     case_id: caseId,

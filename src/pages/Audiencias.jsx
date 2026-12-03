@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react'
 import { supabase } from '../supabase'
 import { Search, Calendar, Plus, X, Pencil, Trash2 } from 'lucide-react'
 import { notificarAudiencia } from '../components/NotificacionesCampana'
+import { notificarAudienciaCorreo } from '../lib/notifyDocument'
 import { puedeEliminar, veTodoElDespacho } from '../lib/permisos'
 
 const ESTADOS = {
@@ -159,13 +160,32 @@ export default function Audiencias({ userProfile }) {
       fechaHoraIso: payload.fecha_hora,
       esEdicion: !!editando,
     })
+    let avisoCorreo = ''
+    try {
+      await notificarAudienciaCorreo({
+        audienciaId: data.id,
+        cancelar: payload.estado === 'cancelada',
+        esEdicion: !!editando,
+      })
+    } catch (e) {
+      avisoCorreo = e?.message || 'No se pudo enviar el correo'
+    }
     cerrarModal()
     fetchAudiencias()
+    if (avisoCorreo) {
+      alert('La audiencia se guardó. El correo de la audiencia no salió: ' + avisoCorreo)
+    }
   }
 
   const eliminar = async () => {
     if (!eliminarId) return
     setEliminando(true)
+    let avisoCorreo = ''
+    try {
+      await notificarAudienciaCorreo({ audienciaId: eliminarId, cancelar: true, esEdicion: true })
+    } catch (e) {
+      avisoCorreo = e?.message || 'No se pudo enviar el correo'
+    }
     const { error } = await supabase.from('audiencias').delete().eq('id', eliminarId)
     setEliminando(false)
     if (error) {
@@ -175,6 +195,9 @@ export default function Audiencias({ userProfile }) {
     setEliminarId(null)
     cerrarModal()
     fetchAudiencias()
+    if (avisoCorreo) {
+      alert('La audiencia se eliminó. El correo de cancelación no salió: ' + avisoCorreo)
+    }
   }
 
   const filtradas = audiencias.filter(a => {

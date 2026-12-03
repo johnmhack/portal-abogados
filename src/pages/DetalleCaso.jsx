@@ -1,6 +1,6 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { supabase } from '../supabase'
-import { ArrowLeft, FileText, MessageSquare, Plus, X, TrendingUp, CheckSquare, Pencil, Eye, Download, Trash2, Wallet, Mail } from 'lucide-react'
+import { ArrowLeft, FileText, MessageSquare, Plus, X, TrendingUp, CheckSquare, Pencil, Eye, Download, Trash2, Wallet, Mail, GripVertical } from 'lucide-react'
 import { notificarDocumentoCliente, notificarActuacionCliente } from '../lib/notifyDocument'
 import InformeCliente from './InformeCliente'
 import HonorariosTab from './HonorariosTab'
@@ -481,6 +481,11 @@ function EtapasTab({ casoId, puedeBorrar = true, puedeEditar = true }) {
   const [vistaDoc, setVistaDoc] = useState(null)
   const [modalEnviar, setModalEnviar] = useState(null)
   const [envioSel, setEnvioSel] = useState({ nota: false, tareas: {}, docs: {} })
+  const [arrastrandoId, setArrastrandoId] = useState(null)
+  const [sobreId, setSobreId] = useState(null)
+  const [etapaAEliminar, setEtapaAEliminar] = useState(null)
+  const [eliminandoEtapa, setEliminandoEtapa] = useState(null)
+  const arrastreRef = useRef(null)
 
   useEffect(() => { fetchTodo() }, [casoId])
   useEffect(() => () => { if (vistaDoc?.url) URL.revokeObjectURL(vistaDoc.url) }, [vistaDoc])
@@ -535,6 +540,102 @@ function EtapasTab({ casoId, puedeBorrar = true, puedeEditar = true }) {
   const guardarCampo = async (id, campos) => {
     await supabase.from('case_stages').update(campos).eq('id', id)
     fetchTodo()
+  }
+
+  const moverEtapa = async (origenId, destinoId) => {
+    if (!puedeEditar || !origenId || !destinoId || origenId === destinoId) return
+    const desde = etapas.findIndex(e => e.id === origenId)
+    const hasta = etapas.findIndex(e => e.id === destinoId)
+    if (desde < 0 || hasta < 0) return
+
+    const siguiente = [...etapas]
+    const [movida] = siguiente.splice(desde, 1)
+    siguiente.splice(hasta, 0, movida)
+    const ordenPrevio = new Map(etapas.map(e => [e.id, e.orden]))
+    const reordenadas = siguiente.map((e, i) => ({ ...e, orden: i + 1 }))
+    setEtapas(reordenadas)
+
+    const cambios = reordenadas.filter(e => e.orden !== ordenPrevio.get(e.id))
+    const resultados = await Promise.all(
+      cambios.map(e => supabase.from('case_stages').update({ orden: e.orden }).eq('id', e.id))
+    )
+    const fallo = resultados.find(r => r.error)
+    if (fallo) {
+      alert('No se pudo guardar el nuevo orden: ' + fallo.error.message)
+      fetchTodo()
+    }
+  }
+
+  const eliminarEtapa = async (etapa) => {
+    setEliminandoEtapa(etapa.id)
+    try {
+      const { data: tareasDb, error: tareasError } = await supabase
+        .from('tasks')
+        .select('id')
+        .eq('stage_id', etapa.id)
+      if (tareasError) throw new Error(tareasError.message)
+
+      const tareaIds = (tareasDb || []).map(t => t.id)
+      const { data: docsEtapa, error: docsError } = await supabase
+        .from('documents')
+        .select('id, url')
+        .eq('stage_id', etapa.id)
+      if (docsError) throw new Error(docsError.message)
+
+      let docsTarea = []
+      if (tareaIds.length) {
+        const { data, error } = await supabase
+          .from('documents')
+          .select('id, url')
+          .in('task_id', tareaIds)
+        if (error) throw new Error(error.message)
+        docsTarea = data || []
+      }
+
+      const docsMap = new Map()
+      ;[...(docsEtapa || []), ...docsTarea].forEach(doc => {
+        if (doc?.id) docsMap.set(doc.id, doc)
+      })
+      const docs = [...docsMap.values()]
+
+      if (vistaDoc && docs.some(d => d.id === vistaDoc.id)) {
+        if (vistaDoc.url) URL.revokeObjectURL(vistaDoc.url)
+        setVistaDoc(null)
+      }
+
+      if (docs.length) {
+        const rutas = docs.map(d => d.url).filter(Boolean)
+        if (rutas.length) {
+          const { error: storageError } = await supabase.storage.from('documentos').remove(rutas)
+          if (storageError) throw new Error(storageError.message)
+        }
+        const { error } = await supabase.from('documents').delete().in('id', docs.map(d => d.id))
+        if (error) throw new Error(error.message)
+      }
+
+      if (tareaIds.length) {
+        const { error } = await supabase.from('tasks').delete().in('id', tareaIds)
+        if (error) throw new Error(error.message)
+      }
+
+      const { error: eventosError } = await supabase
+        .from('events')
+        .update({ stage_id: null })
+        .eq('stage_id', etapa.id)
+      if (eventosError) throw new Error(eventosError.message)
+
+      const { error } = await supabase.from('case_stages').delete().eq('id', etapa.id)
+      if (error) throw new Error(error.message)
+
+      if (expandida === etapa.id) setExpandida(null)
+      setEtapaAEliminar(null)
+      await fetchTodo()
+    } catch (err) {
+      alert('No se pudo eliminar la etapa: ' + (err.message || err))
+      fetchTodo()
+    } finally {
+      setEliminandoEtapa(null)
+    }
   }
 
   const agregarEtapa = async () => {
@@ -752,8 +853,51 @@ function EtapasTab({ casoId, puedeBorrar = true, puedeEditar = true }) {
           const docs = docsPorEtapa[etapa.id] || []
           const tareas = tareasPorEtapa[etapa.id] || []
           const docsTareasCount = tareas.reduce((n, t) => n + (docsPorTarea[t.id]?.length || 0), 0)
+          const esArrastre = arrastrandoId === etapa.id
+          const esDestino = sobreId === etapa.id && arrastrandoId && arrastrandoId !== etapa.id
           return (
-            <div key={etapa.id} style={styles.etapaCard}>
+            <div
+              key={etapa.id}
+              style={{
+                ...styles.etapaCard,
+                opacity: esArrastre ? 0.45 : 1,
+                border: esDestino ? '1px solid #c9a84c' : '1px solid #eef0f3',
+              }}
+              onDragOver={ev => {
+                if (!puedeEditar || !arrastreRef.current) return
+                ev.preventDefault()
+                ev.dataTransfer.dropEffect = 'move'
+                if (sobreId !== etapa.id) setSobreId(etapa.id)
+              }}
+              onDrop={ev => {
+                ev.preventDefault()
+                const origen = ev.dataTransfer.getData('text/plain') || arrastreRef.current
+                moverEtapa(origen, etapa.id)
+                arrastreRef.current = null
+                setArrastrandoId(null)
+                setSobreId(null)
+              }}
+            >
+              {puedeEditar && (
+                <div
+                  draggable
+                  title="Arrastrar para cambiar el orden"
+                  style={styles.etapaMover}
+                  onDragStart={ev => {
+                    arrastreRef.current = etapa.id
+                    ev.dataTransfer.effectAllowed = 'move'
+                    ev.dataTransfer.setData('text/plain', etapa.id)
+                    setArrastrandoId(etapa.id)
+                  }}
+                  onDragEnd={() => {
+                    arrastreRef.current = null
+                    setArrastrandoId(null)
+                    setSobreId(null)
+                  }}
+                >
+                  <GripVertical size={16} />
+                </div>
+              )}
               <div style={{ ...styles.etapaCirculo, borderColor: estadoColor[etapa.estado] }}>
                 <div style={{ width: '10px', height: '10px', borderRadius: '50%', backgroundColor: estadoColor[etapa.estado] }} />
               </div>
@@ -789,8 +933,34 @@ function EtapasTab({ casoId, puedeBorrar = true, puedeEditar = true }) {
                         <Mail size={14} /> {enviandoDoc === etapa.id ? 'Enviando...' : 'Enviar'}
                       </button>
                     )}
+                    {puedeEditar && (
+                      <button
+                        style={styles.btnEtapaEliminar}
+                        onClick={() => setEtapaAEliminar(etapaAEliminar?.id === etapa.id ? null : etapa)}
+                        disabled={eliminandoEtapa === etapa.id}
+                        title="Eliminar etapa"
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    )}
                   </div>
                 </div>
+
+                {etapaAEliminar?.id === etapa.id && (
+                  <div style={{ ...styles.confirmBox, marginTop: '10px' }}>
+                    <p style={styles.confirmText}>
+                      ¿Eliminar la etapa <strong>{etapa.nombre}</strong>? Se borran sus notas, tareas y documentos. No se puede deshacer. Si hay una cuota de honorarios ligada a esta etapa, la cuota se conserva en el caso.
+                    </p>
+                    <div style={styles.confirmActions}>
+                      <button style={styles.btnCancelar} onClick={() => setEtapaAEliminar(null)} disabled={!!eliminandoEtapa}>
+                        Cancelar
+                      </button>
+                      <button style={styles.btnConfirmarEliminar} onClick={() => eliminarEtapa(etapa)} disabled={!!eliminandoEtapa}>
+                        {eliminandoEtapa === etapa.id ? 'Eliminando...' : 'Sí, eliminar'}
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 {etapa.fecha && (
                   <p style={{ fontSize: '12px', color: '#636e72', marginTop: '4px' }}>
@@ -1528,6 +1698,7 @@ const styles = {
   btnNuevo: { display: 'flex', alignItems: 'center', gap: '6px', backgroundColor: '#1a1a2e', color: '#c9a84c', border: 'none', padding: '8px 16px', borderRadius: '10px', cursor: 'pointer', fontWeight: '600', fontSize: '13px', marginBottom: '16px' },
   progresoBox: { backgroundColor: '#f8f9fb', borderRadius: '10px', padding: '16px', marginBottom: '16px', border: '1px solid #eef0f3' },
   etapaCard: { display: 'flex', gap: '14px', alignItems: 'flex-start', backgroundColor: '#f8f9fb', borderRadius: '10px', padding: '14px', marginBottom: '10px', border: '1px solid #eef0f3' },
+  etapaMover: { display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#b2bec3', cursor: 'grab', flexShrink: 0, marginTop: '4px', userSelect: 'none' },
   etapaCirculo: { width: '28px', height: '28px', borderRadius: '50%', border: '2px solid', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, marginTop: '2px' },
   etapaNombreBtn: { background: 'none', border: 'none', cursor: 'pointer', textAlign: 'left', padding: 0, display: 'flex', flexDirection: 'column', gap: '2px', flex: 1 },
   etapaDetalle: { marginTop: '12px', paddingTop: '12px', borderTop: '1px solid #e9ecef', display: 'flex', flexDirection: 'column', gap: '8px' },
@@ -1561,6 +1732,7 @@ const styles = {
   docCard: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', backgroundColor: '#f8f9fb', borderRadius: '10px', padding: '14px 16px', marginBottom: '10px', border: '1px solid #eef0f3' },
   btnVer: { display: 'flex', alignItems: 'center', gap: '6px', backgroundColor: '#c9a84c20', color: '#c9a84c', border: 'none', padding: '6px 14px', borderRadius: '6px', cursor: 'pointer', fontWeight: '600', fontSize: '13px' },
   btnMail: { display: 'flex', alignItems: 'center', gap: '6px', backgroundColor: '#0984e318', color: '#0984e3', border: 'none', padding: '6px 10px', borderRadius: '6px', cursor: 'pointer', fontWeight: '600', fontSize: '12px' },
+  btnEtapaEliminar: { display: 'flex', alignItems: 'center', justifyContent: 'center', backgroundColor: '#d6303120', color: '#d63031', border: 'none', padding: '6px 8px', borderRadius: '6px', cursor: 'pointer' },
   btnDescargar: { display: 'flex', alignItems: 'center', gap: '6px', backgroundColor: '#0984e320', color: '#0984e3', border: 'none', padding: '6px 14px', borderRadius: '6px', cursor: 'pointer', fontWeight: '600', fontSize: '13px' },
   btnDocEliminar: { display: 'flex', alignItems: 'center', backgroundColor: '#d6303120', color: '#d63031', border: 'none', padding: '6px 10px', borderRadius: '6px', cursor: 'pointer' },
   viewerBox: { marginTop: '16px', border: '1px solid #dfe6e9', borderRadius: '10px', overflow: 'hidden', backgroundColor: '#f8f9fa' },

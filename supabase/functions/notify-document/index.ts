@@ -1,5 +1,6 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { LOGO_SAR_PNG_BASE64 } from './logoSar.ts'
+import { CORREOS_AVISO_AUDIENCIA, correoRegistradoDelCliente } from '../_shared/correosAviso.ts'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -208,6 +209,167 @@ function documentoHtml(opts: {
   </html>`
 }
 
+function icsEscape(value: string) {
+  return (value || '')
+    .replace(/\\/g, '\\\\')
+    .replace(/\r\n|\n|\r/g, '\\n')
+    .replace(/,/g, '\\,')
+    .replace(/;/g, '\\;')
+}
+
+function icsUtc(date: Date) {
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return (
+    `${date.getUTCFullYear()}${pad(date.getUTCMonth() + 1)}${pad(date.getUTCDate())}` +
+    `T${pad(date.getUTCHours())}${pad(date.getUTCMinutes())}${pad(date.getUTCSeconds())}Z`
+  )
+}
+
+function foldIcsLine(line: string) {
+  if (line.length <= 73) return line
+  const parts = [line.slice(0, 73)]
+  let rest = line.slice(73)
+  while (rest.length) {
+    parts.push(' ' + rest.slice(0, 72))
+    rest = rest.slice(72)
+  }
+  return parts.join('\r\n')
+}
+
+function citaAudienciaIcs(opts: {
+  id: string
+  titulo: string
+  descripcion: string
+  lugar: string
+  inicio: Date
+  cancelada: boolean
+  organizador: string
+  asistentes: string[]
+}) {
+  const fin = new Date(opts.inicio.getTime() + 60 * 60 * 1000)
+  const method = opts.cancelada ? 'CANCEL' : 'REQUEST'
+  const status = opts.cancelada ? 'CANCELLED' : 'CONFIRMED'
+  const asistentes = opts.asistentes.map((correo) =>
+    `ATTENDEE;ROLE=REQ-PARTICIPANT;RSVP=TRUE;PARTSTAT=NEEDS-ACTION:mailto:${correo}`
+  )
+  const lines = [
+    'BEGIN:VCALENDAR',
+    'PRODID:-//SAR Consultores Integrales//Audiencias//ES',
+    'VERSION:2.0',
+    'CALSCALE:GREGORIAN',
+    `METHOD:${method}`,
+    'BEGIN:VEVENT',
+    `UID:audiencia-${opts.id}@abogadossar.com`,
+    `DTSTAMP:${icsUtc(new Date())}`,
+    `DTSTART:${icsUtc(opts.inicio)}`,
+    `DTEND:${icsUtc(fin)}`,
+    `SUMMARY:${icsEscape(opts.titulo)}`,
+    `DESCRIPTION:${icsEscape(opts.descripcion)}`,
+    `LOCATION:${icsEscape(opts.lugar || 'Por confirmar')}`,
+    `ORGANIZER;CN=SAR Consultores Integrales:mailto:${opts.organizador}`,
+    ...asistentes,
+    `STATUS:${status}`,
+    `SEQUENCE:${Math.floor(Date.now() / 1000)}`,
+    'BEGIN:VALARM',
+    'TRIGGER:-P1D',
+    'ACTION:DISPLAY',
+    'DESCRIPTION:Audiencia mañana',
+    'END:VALARM',
+    'BEGIN:VALARM',
+    'TRIGGER:-PT2H',
+    'ACTION:DISPLAY',
+    'DESCRIPTION:Audiencia en 2 horas',
+    'END:VALARM',
+    'END:VEVENT',
+    'END:VCALENDAR',
+  ]
+  return lines.map(foldIcsLine).join('\r\n') + '\r\n'
+}
+
+function fechaHoraBogota(iso: string) {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return ''
+  return new Intl.DateTimeFormat('es-CO', {
+    dateStyle: 'full',
+    timeStyle: 'short',
+    timeZone: 'America/Bogota',
+  }).format(d)
+}
+
+function audienciaHtml(opts: {
+  nombre: string
+  tituloAviso: string
+  intro: string
+  filas: string
+  cierre: string
+  logoSrc: string
+  paraCliente?: boolean
+}) {
+  return `<!DOCTYPE html>
+<html lang="es">
+<body style="margin:0;padding:0;background:#eef0f4;font-family:Georgia,Times,'Times New Roman',serif;">
+  <table width="100%" cellpadding="0" cellspacing="0" style="background:#eef0f4;padding:28px 12px;">
+    <tr>
+      <td align="center">
+        <table width="600" cellpadding="0" cellspacing="0" style="background:#ffffff;border-radius:14px;overflow:hidden;max-width:600px;border:1px solid #e6e8ee;">
+          <tr>
+            <td style="background:#0c1630;padding:26px 32px 12px;">
+              <table cellpadding="0" cellspacing="0">
+                <tr>
+                  <td style="vertical-align:middle;padding-right:16px;">
+                    <img src="${opts.logoSrc}" width="78" alt="SAR Consultores Integrales" style="display:block;border:0;outline:none;height:auto;max-width:78px;"/>
+                  </td>
+                  <td style="vertical-align:middle;border-left:1px solid #c9a84c;padding-left:16px;">
+                    <p style="margin:0;color:#c9a84c;font-family:Arial,Helvetica,sans-serif;font-size:11px;letter-spacing:0.18em;text-transform:uppercase;font-weight:700;">SAR Consultores Integrales</p>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+          <tr>
+            <td style="background:#0c1630;padding:8px 32px 28px;">
+              <h1 style="margin:0;color:#ffffff;font-size:26px;line-height:1.3;font-weight:400;">${escapeHtml(opts.tituloAviso)}</h1>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:28px 32px 8px;color:#2d3436;font-size:15px;line-height:1.65;font-family:Arial,Helvetica,sans-serif;">
+              <p style="margin:0 0 10px;font-weight:700;color:#1a1a2e;">${opts.nombre ? `Hola ${escapeHtml(opts.nombre)}:` : 'Hola:'}</p>
+              <p style="margin:0 0 18px;">${opts.intro}</p>
+              <table width="100%" cellpadding="0" cellspacing="0" style="background:#f8f5ec;border-radius:8px;">
+                <tr>
+                  <td style="padding:8px 20px 8px 18px;">
+                    <table width="100%" cellpadding="0" cellspacing="0">
+                      ${opts.filas}
+                    </table>
+                  </td>
+                </tr>
+              </table>
+              <p style="margin:18px 0 22px;">${opts.cierre}</p>
+              <table cellpadding="0" cellspacing="0">
+                <tr>
+                  <td style="border-left:3px solid #c9a84c;padding:2px 0 2px 14px;">
+                    <p style="margin:0;font-weight:700;color:#1a1a2e;font-style:italic;">Cordialmente,</p>
+                    <p style="margin:4px 0 0;color:#1a1a2e;font-style:italic;">Despacho Jurídico — SAR Consultores Integrales</p>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:18px 32px 28px;font-size:11px;color:#95a5a6;font-family:Arial,Helvetica,sans-serif;font-style:italic;">
+              ${opts.paraCliente
+                ? 'Mensaje de su despacho. El archivo adjunto es la cita de calendario.'
+                : 'Aviso interno del portal. El archivo adjunto es la cita de calendario.'}
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`
+}
+
 function nombrePdfSeguro(nombre: string) {
   const limpio = (nombre || 'Informe')
     .replace(/\.pdf$/i, '')
@@ -305,6 +467,213 @@ function informeHtml(opts: {
 </html>`
 }
 
+type Sb = ReturnType<typeof createClient>
+
+async function leerPrimero<T>(
+  lector: Sb,
+  admin: Sb,
+  fn: (c: Sb) => Promise<{ data: T | null; error: { message: string } | null }>,
+) {
+  const propio = await fn(lector)
+  if (!propio.error && propio.data) return propio
+  if (propio.error && !/permission denied/i.test(propio.error.message)) return propio
+  const interno = await fn(admin)
+  if (!interno.error && interno.data) return interno
+  return propio.error ? propio : interno
+}
+
+async function enviarCorreoAudiencia(opts: {
+  admin: Sb
+  lector: Sb
+  perfil: { id: string; rol: string }
+  audienciaId: string
+  cancelar: boolean
+  esEdicion: boolean
+}) {
+  const { data: aud, error: audError } = await leerPrimero(opts.lector, opts.admin, (c) =>
+    c.from('audiencias')
+      .select('id, case_id, titulo, descripcion, fecha_hora, lugar, juzgado, tipo, estado, notas')
+      .eq('id', opts.audienciaId)
+      .maybeSingle()
+  )
+
+  if (audError) throw new Error('Error al leer la audiencia: ' + audError.message)
+  if (!aud) throw new Error('No se encontró la audiencia')
+
+  const inicio = new Date(aud.fecha_hora)
+  if (Number.isNaN(inicio.getTime())) throw new Error('La audiencia no tiene fecha válida')
+
+  const { data: caso, error: casoError } = await leerPrimero(opts.lector, opts.admin, (c) =>
+    c.from('cases')
+      .select('id, titulo, numero_radicado, abogado_id, clients(nombre, apellido, correo)')
+      .eq('id', aud.case_id)
+      .maybeSingle()
+  )
+
+  if (casoError) throw new Error('Error al leer el caso: ' + casoError.message)
+  if (!caso) throw new Error('No se encontró el caso de la audiencia')
+
+  const veDespacho = ['admin', 'superadmin', 'asistente'].includes(opts.perfil.rol)
+  if (!veDespacho && caso.abogado_id !== opts.perfil.id) {
+    throw new Error('No tiene acceso a este caso')
+  }
+
+  const correos = [...CORREOS_AVISO_AUDIENCIA]
+
+  const cancelada = opts.cancelar || aud.estado === 'cancelada'
+  const clienteRel = Array.isArray(caso.clients) ? caso.clients[0] : caso.clients
+  const cliente = `${clienteRel?.nombre || ''} ${clienteRel?.apellido || ''}`.trim()
+  const correoCliente = correoRegistradoDelCliente(clienteRel?.correo)
+  const tituloCaso = caso.titulo || 'Caso'
+  const radicado = caso.numero_radicado || ''
+  const lugar = [aud.juzgado, aud.lugar].filter(Boolean).join(' · ')
+  const cuando = fechaHoraBogota(aud.fecha_hora)
+  const modalidad = aud.tipo === 'virtual' ? 'Virtual' : 'Presencial'
+  const estados: Record<string, string> = {
+    programada: 'Programada',
+    realizada: 'Realizada',
+    aplazada: 'Aplazada',
+    cancelada: 'Cancelada',
+  }
+  const estadoTxt = cancelada ? 'Cancelada' : (estados[aud.estado] || aud.estado || 'Programada')
+  const nombreDestino = ''
+
+  const detalle = [
+    `Caso: ${tituloCaso}`,
+    radicado ? `Radicado: ${radicado}` : '',
+    cliente ? `Cliente: ${cliente}` : '',
+    `Fecha: ${cuando}`,
+    lugar ? `Lugar: ${lugar}` : '',
+    `Modalidad: ${modalidad}`,
+    aud.descripcion ? `Detalle: ${aud.descripcion}` : '',
+    aud.notas ? `Notas: ${aud.notas}` : '',
+    'Duración estimada: 1 hora.',
+  ].filter(Boolean).join('\n')
+
+  const ics = citaAudienciaIcs({
+    id: aud.id,
+    titulo: `${aud.titulo || 'Audiencia'} — ${tituloCaso}`,
+    descripcion: detalle,
+    lugar,
+    inicio,
+    cancelada,
+    organizador: 'contacto@abogadossar.com',
+    asistentes: correos,
+  })
+
+  const filas = [
+    filaDetalle('Proceso', escapeHtml(radicado ? `${tituloCaso} / ${radicado}` : tituloCaso)),
+    filaDetalle('Audiencia', escapeHtml(aud.titulo || 'Audiencia')),
+    filaDetalle('Fecha y hora', escapeHtml(cuando)),
+    filaDetalle('Lugar', escapeHtml(lugar || 'Por confirmar')),
+    filaDetalle('Modalidad', escapeHtml(modalidad)),
+    filaDetalle('Estado', escapeHtml(estadoTxt), true),
+  ].join('')
+
+  const tituloAviso = cancelada
+    ? 'Audiencia cancelada'
+    : (opts.esEdicion ? 'Audiencia actualizada' : 'Nueva audiencia')
+  const intro = cancelada
+    ? 'Se canceló esta audiencia. El archivo adjunto la quita del calendario si ya la habías agregado.'
+    : 'Quedó registrada esta audiencia. El archivo adjunto la agrega a Google Calendar o a Outlook, con aviso un día antes y dos horas antes.'
+  const cierre = cancelada
+    ? 'Abre audiencia.ics para actualizar tu calendario.'
+    : 'La cita dura una hora a partir de la hora indicada. Si la audiencia cambia de nuevo, llegará otro correo con la misma cita actualizada.'
+
+  const apiKey = Deno.env.get('RESEND_API_KEY')
+  if (!apiKey) throw new Error('Falta RESEND_API_KEY en los secretos de Supabase')
+  const from = Deno.env.get('RESEND_FROM') || 'SAR Consultores Integrales <onboarding@resend.dev>'
+  const logo = logoPngBase64()
+  const logoSrc = logo
+    ? 'cid:logo-sar'
+    : (Deno.env.get('EMAIL_LOGO_URL') || 'https://portal-abogadossar.vercel.app/logo-sar.png')
+
+  const attachments: Record<string, string>[] = []
+  if (logo) {
+    attachments.push({
+      filename: 'logo-sar.png',
+      content: logo,
+      content_id: 'logo-sar',
+      content_type: 'image/png',
+    })
+  }
+  attachments.push({
+    filename: 'audiencia.ics',
+    content: bytesToBase64(new TextEncoder().encode(ics)),
+    content_type: cancelada
+      ? 'text/calendar; charset=utf-8; method=CANCEL'
+      : 'text/calendar; charset=utf-8; method=REQUEST',
+  })
+
+  const asunto = `${tituloAviso} — ${aud.titulo || 'Audiencia'} — ${tituloCaso}`
+  const res = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      from,
+      to: correos,
+      subject: asunto,
+      html: audienciaHtml({ nombre: nombreDestino, tituloAviso, intro, filas, cierre, logoSrc }),
+      attachments,
+    }),
+  })
+
+  if (!res.ok) {
+    const errBody = await res.text()
+    throw new Error('Resend no pudo enviar el correo: ' + errBody)
+  }
+
+  if (correoCliente) {
+    const icsCliente = citaAudienciaIcs({
+      id: aud.id,
+      titulo: `${aud.titulo || 'Audiencia'} — ${tituloCaso}`,
+      descripcion: detalle,
+      lugar,
+      inicio,
+      cancelada,
+      organizador: 'contacto@abogadossar.com',
+      asistentes: [correoCliente],
+    })
+    const adjuntosCliente = attachments.map((adjunto) =>
+      adjunto.filename === 'audiencia.ics'
+        ? { ...adjunto, content: bytesToBase64(new TextEncoder().encode(icsCliente)) }
+        : adjunto
+    )
+    const resCliente = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        from,
+        to: [correoCliente],
+        subject: asunto,
+        html: audienciaHtml({
+          nombre: clienteRel?.nombre || '',
+          tituloAviso,
+          intro,
+          filas,
+          cierre,
+          logoSrc,
+          paraCliente: true,
+        }),
+        attachments: adjuntosCliente,
+      }),
+    })
+    if (!resCliente.ok) {
+      const errBody = await resCliente.text()
+      throw new Error('El aviso interno salió. El correo del cliente no: ' + errBody)
+    }
+    correos.push(correoCliente)
+  }
+
+  return { sent_to: correos, cancelada }
+}
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders })
@@ -381,6 +750,21 @@ Deno.serve(async (req) => {
       body = typeof raw === 'string' ? JSON.parse(raw) : (raw || {})
     } catch {
       throw new Error('No se pudo leer el cuerpo de la petición')
+    }
+
+    const audienciaId = typeof body.audiencia_id === 'string' ? body.audiencia_id.trim() : ''
+    if (audienciaId) {
+      const resultado = await enviarCorreoAudiencia({
+        admin,
+        lector: supabaseUser,
+        perfil: perfil as { id: string; rol: string },
+        audienciaId,
+        cancelar: body.cancelar === true,
+        esEdicion: body.es_edicion === true,
+      })
+      return new Response(JSON.stringify({ success: true, ...resultado }), {
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      })
     }
 
     const documentId = body.document_id ?? body.documentId ?? body.id
