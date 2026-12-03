@@ -147,15 +147,30 @@ export default function DetalleCaso({ casoId, onBack, userProfile, tabInicial = 
 
   const eliminarCaso = async () => {
     setEliminando(true)
-    const { error } = await supabase.from('cases').delete().eq('id', casoId)
-    setEliminando(false)
-    if (error) {
-      alert('No se pudo eliminar el caso. Puede tener registros asociados.')
-      return
+    try {
+      const { data: docs, error: docsError } = await supabase
+        .from('documents')
+        .select('url')
+        .eq('case_id', casoId)
+      if (docsError) throw new Error(docsError.message)
+
+      const rutas = (docs || []).map(d => d.url).filter(Boolean)
+      for (let i = 0; i < rutas.length; i += 100) {
+        const lote = rutas.slice(i, i + 100)
+        await supabase.storage.from('documentos').remove(lote)
+      }
+
+      const { error } = await supabase.rpc('eliminar_caso', { p_case_id: casoId })
+      if (error) throw new Error(error.message)
+
+      setModalEditar(false)
+      setConfirmarEliminar(false)
+      onBack()
+    } catch (err) {
+      alert('No se pudo eliminar el caso: ' + (err.message || err))
+    } finally {
+      setEliminando(false)
     }
-    setModalEditar(false)
-    setConfirmarEliminar(false)
-    onBack()
   }
 
   const cerrarEditar = () => {
