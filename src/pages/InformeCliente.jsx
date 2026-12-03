@@ -15,6 +15,32 @@ const statusLabel = {
   perdido: 'Cerrado',
 }
 
+function logoSobreBlanco(src) {
+  return new Promise((resolve) => {
+    const img = new Image()
+    img.onload = () => {
+      const canvas = document.createElement('canvas')
+      canvas.width = img.naturalWidth
+      canvas.height = img.naturalHeight
+      const ctx = canvas.getContext('2d')
+      if (!ctx) {
+        resolve(src)
+        return
+      }
+      ctx.drawImage(img, 0, 0)
+      const frame = ctx.getImageData(0, 0, canvas.width, canvas.height)
+      const px = frame.data
+      for (let i = 0; i < px.length; i += 4) {
+        if (px[i] < 36 && px[i + 1] < 36 && px[i + 2] < 36) px[i + 3] = 0
+      }
+      ctx.putImageData(frame, 0, 0)
+      resolve(canvas.toDataURL('image/png'))
+    }
+    img.onerror = () => resolve(src)
+    img.src = src
+  })
+}
+
 function nombreCompleto(u) {
   if (!u) return null
   return `${u.nombre || ''} ${u.apellido || ''}`.trim() || null
@@ -157,6 +183,7 @@ export default function InformeCliente({ casoId, onClose }) {
   const [generandoPdf, setGenerandoPdf] = useState(false)
   const [enviandoPdf, setEnviandoPdf] = useState(false)
   const [destino, setDestino] = useState('cliente')
+  const [logoSrc, setLogoSrc] = useState('/logo-sar.png')
 
   const fetchDatos = async () => {
     setLoading(true)
@@ -246,6 +273,14 @@ export default function InformeCliente({ casoId, onClose }) {
     if (casoId) fetchDatos()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [casoId])
+
+  useEffect(() => {
+    let vigente = true
+    logoSobreBlanco('/logo-sar.png').then((src) => {
+      if (vigente) setLogoSrc(src)
+    })
+    return () => { vigente = false }
+  }, [])
 
   const tareasPorEtapa = useMemo(() => {
     const map = {}
@@ -365,6 +400,14 @@ export default function InformeCliente({ casoId, onClose }) {
     wrap.style.cssText = 'position:fixed;left:-10000px;top:0;width:720px;background:#fff;z-index:-1;'
     wrap.appendChild(clone)
     document.body.appendChild(wrap)
+
+    await Promise.all([...clone.querySelectorAll('img')].map((img) => {
+      if (img.complete && img.naturalWidth > 0) return null
+      return new Promise((resolve) => {
+        img.onload = () => resolve()
+        img.onerror = () => resolve()
+      })
+    }))
 
     try {
       const clienteNombre = cliente
@@ -755,9 +798,12 @@ export default function InformeCliente({ casoId, onClose }) {
             <p style={styles.previewLabel}>Vista previa</p>
             <div style={styles.preview} className="informe-cliente-print" id="informe-cliente-contenido">
         <div style={styles.printHeader}>
-          <p style={styles.printBrand}>SAR Consultores Integrales</p>
-          <h2 style={styles.titulo}>Informe de avance del proceso</h2>
-          <p style={styles.subtitulo}>Documento confidencial para el cliente</p>
+          <img src={logoSrc} alt="SAR Consultores Integrales" style={styles.printLogo} />
+          <div>
+            <p style={styles.printBrand}>SAR Consultores Integrales</p>
+            <h2 style={styles.titulo}>Informe de avance del proceso</h2>
+            <p style={styles.subtitulo}>Documento confidencial para el cliente</p>
+          </div>
         </div>
 
         <div style={styles.infoCaso} className="bloque-print">
@@ -1201,7 +1247,18 @@ const styles = {
     gap: '12px', flexWrap: 'wrap',
   },
   printHeader: {
-    marginBottom: '20px', paddingBottom: '14px', borderBottom: '2px solid #1a1a2e',
+    display: 'flex',
+    alignItems: 'center',
+    gap: '16px',
+    marginBottom: '20px',
+    paddingBottom: '14px',
+    borderBottom: '2px solid #1a1a2e',
+  },
+  printLogo: {
+    width: '92px',
+    height: 'auto',
+    flexShrink: 0,
+    display: 'block',
   },
   printBrand: {
     margin: '0 0 6px',
