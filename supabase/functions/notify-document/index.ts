@@ -99,6 +99,8 @@ function documentoHtml(opts: {
   conAdjunto: boolean
   omitidos: string[]
   logoSrc: string
+  paraAbogado?: boolean
+  nombreClienteCaso?: string
 }) {
   const nombre = escapeHtml(opts.nombreCliente)
   const proceso = escapeHtml(
@@ -114,9 +116,14 @@ function documentoHtml(opts: {
       : (opts.nota ? 'Nota de la etapa' : 'Actuación'))
   const filas = [
     filaDetalle('Proceso', proceso),
+  ]
+  if (opts.paraAbogado && opts.nombreClienteCaso) {
+    filas.push(filaDetalle('Cliente', escapeHtml(opts.nombreClienteCaso)))
+  }
+  filas.push(
     filaDetalle('Actuación registrada', actuacion),
     filaDetalle('Etapa procesal', etapa),
-  ]
+  )
   if (opts.archivos.length) {
     filas.push(filaDetalle('Documento adjunto', archivos))
   }
@@ -124,6 +131,13 @@ function documentoHtml(opts: {
     filas.push(filaDetalle('Notas', escapeHtml(opts.nota).replace(/\n/g, '<br/>')))
   }
   filas.push(filaDetalle('Fecha de registro', fecha, true))
+
+  const intro = opts.paraAbogado
+    ? `Le compartimos una actuación registrada en el proceso${opts.nombreClienteCaso ? ` de ${escapeHtml(opts.nombreClienteCaso)}` : ''}. A continuación, los detalles:`
+    : 'Le informamos que se ha registrado una nueva actuación en el seguimiento de su proceso. A continuación, encontrará los detalles de la actuación:'
+  const cierre = opts.paraAbogado
+    ? 'Este aviso es para el abogado asignado al proceso.'
+    : 'Continuaremos realizando el seguimiento jurídico de su proceso y le mantendremos informado(a) sobre las actuaciones relevantes.'
 
   let adjuntoTxt = 'No hay documentos adjuntos en este envío.'
   if (opts.conAdjunto && opts.omitidos.length) {
@@ -165,7 +179,7 @@ function documentoHtml(opts: {
           <tr>
             <td style="padding:28px 32px 8px;color:#2d3436;font-size:15px;line-height:1.65;font-family:Arial,Helvetica,sans-serif;">
               <p style="margin:0 0 10px;font-weight:700;color:#1a1a2e;">Estimado(a) ${nombre}:</p>
-              <p style="margin:0 0 18px;">Le informamos que se ha registrado una nueva actuación en el seguimiento de su proceso. A continuación, encontrará los detalles de la actuación:</p>
+              <p style="margin:0 0 18px;">${intro}</p>
               <table width="100%" cellpadding="0" cellspacing="0" style="background:#f8f5ec;border-radius:8px;">
                 <tr>
                   <td style="padding:8px 20px 8px 18px;">
@@ -176,7 +190,7 @@ function documentoHtml(opts: {
                 </tr>
               </table>
               <p style="margin:18px 0 12px;">${adjuntoTxt}</p>
-              <p style="margin:0 0 22px;">Continuaremos realizando el seguimiento jurídico de su proceso y le mantendremos informado(a) sobre las actuaciones relevantes.</p>
+              <p style="margin:0 0 22px;">${cierre}</p>
               <table cellpadding="0" cellspacing="0">
                 <tr>
                   <td style="border-left:3px solid #c9a84c;padding:2px 0 2px 14px;">
@@ -386,6 +400,8 @@ function informeHtml(opts: {
   radicado: string | null
   fechaRegistro: string
   logoSrc: string
+  paraAbogado?: boolean
+  nombreClienteCaso?: string
 }) {
   const nombre = escapeHtml(opts.nombreCliente)
   const proceso = escapeHtml(
@@ -394,9 +410,20 @@ function informeHtml(opts: {
   const fecha = escapeHtml(opts.fechaRegistro)
   const filas = [
     filaDetalle('Proceso', proceso),
+  ]
+  if (opts.paraAbogado && opts.nombreClienteCaso) {
+    filas.push(filaDetalle('Cliente', escapeHtml(opts.nombreClienteCaso)))
+  }
+  filas.push(
     filaDetalle('Documento', 'Informe de avance del proceso (PDF)'),
     filaDetalle('Fecha', fecha, true),
-  ]
+  )
+  const introInforme = opts.paraAbogado
+    ? `Le compartimos el informe de avance del proceso${opts.nombreClienteCaso ? ` de ${escapeHtml(opts.nombreClienteCaso)}` : ''}. El documento va adjunto a este correo.`
+    : 'Le enviamos el informe de avance de su proceso, con el estado y las actuaciones registradas hasta la fecha. El documento va adjunto a este correo.'
+  const cierreInforme = opts.paraAbogado
+    ? 'Este aviso es para el abogado asignado al proceso.'
+    : 'Continuaremos realizando el seguimiento jurídico de su proceso y le mantendremos informado(a) sobre las actuaciones relevantes.'
 
   return `<!DOCTYPE html>
 <html lang="es">
@@ -427,7 +454,7 @@ function informeHtml(opts: {
           <tr>
             <td style="padding:28px 32px 8px;color:#2d3436;font-size:15px;line-height:1.65;font-family:Arial,Helvetica,sans-serif;">
               <p style="margin:0 0 10px;font-weight:700;color:#1a1a2e;">Estimado(a) ${nombre}:</p>
-              <p style="margin:0 0 18px;">Le enviamos el informe de avance de su proceso, con el estado y las actuaciones registradas hasta la fecha. El documento va adjunto a este correo.</p>
+              <p style="margin:0 0 18px;">${introInforme}</p>
               <table width="100%" cellpadding="0" cellspacing="0" style="background:#f8f5ec;border-radius:8px;">
                 <tr>
                   <td style="padding:8px 20px 8px 18px;">
@@ -437,7 +464,7 @@ function informeHtml(opts: {
                   </td>
                 </tr>
               </table>
-              <p style="margin:18px 0 22px;">Continuaremos realizando el seguimiento jurídico de su proceso y le mantendremos informado(a) sobre las actuaciones relevantes.</p>
+              <p style="margin:18px 0 22px;">${cierreInforme}</p>
               <table cellpadding="0" cellspacing="0">
                 <tr>
                   <td style="border-left:3px solid #c9a84c;padding:2px 0 2px 14px;">
@@ -866,8 +893,26 @@ Deno.serve(async (req) => {
     }
 
     const cliente = Array.isArray(caso.clients) ? caso.clients[0] : caso.clients
-    const correo = (cliente?.correo || '').trim()
-    if (!correo) throw new Error('El cliente no tiene correo registrado')
+    const nombreClienteCaso = `${cliente?.nombre || ''} ${cliente?.apellido || ''}`.trim()
+    const paraAbogado = body.destinatario === 'abogado'
+    let correo = ''
+    let nombreDestino = ''
+    if (paraAbogado) {
+      if (!caso.abogado_id) throw new Error('Este proceso no tiene abogado asignado')
+      const { data: abogado, error: abogadoError } = await admin
+        .from('users')
+        .select('nombre, apellido, email')
+        .eq('id', caso.abogado_id)
+        .maybeSingle()
+      if (abogadoError) throw new Error('Error al leer el abogado: ' + abogadoError.message)
+      correo = (abogado?.email || '').trim()
+      if (!correo) throw new Error('El abogado asignado no tiene correo registrado')
+      nombreDestino = `${abogado?.nombre || ''} ${abogado?.apellido || ''}`.trim() || 'abogado'
+    } else {
+      correo = (cliente?.correo || '').trim()
+      if (!correo) throw new Error('El cliente no tiene correo registrado')
+      nombreDestino = nombreClienteCaso || 'cliente'
+    }
 
     if (esInforme) {
       const aprox = Math.floor(informePdf.length * 3 / 4)
@@ -879,7 +924,6 @@ Deno.serve(async (req) => {
       if (!apiKeyInforme) throw new Error('Falta RESEND_API_KEY en los secretos de Supabase')
 
       const fromInforme = Deno.env.get('RESEND_FROM') || 'SAR Consultores Integrales <onboarding@resend.dev>'
-      const nombreClienteInforme = `${cliente?.nombre || ''} ${cliente?.apellido || ''}`.trim() || 'cliente'
       const tituloCasoInforme = caso.titulo || 'su proceso'
       const logoInforme = logoPngBase64()
       const logoSrcInforme = logoInforme
@@ -910,13 +954,17 @@ Deno.serve(async (req) => {
         body: JSON.stringify({
           from: fromInforme,
           to: [correo],
-          subject: `Informe de avance del proceso — ${tituloCasoInforme}`,
+          subject: paraAbogado
+            ? `Informe de avance para el abogado — ${tituloCasoInforme}`
+            : `Informe de avance del proceso — ${tituloCasoInforme}`,
           html: informeHtml({
-            nombreCliente: nombreClienteInforme,
+            nombreCliente: nombreDestino,
             tituloCaso: tituloCasoInforme,
             radicado: caso.numero_radicado || null,
             fechaRegistro: fechaDdMmYyyy(null),
             logoSrc: logoSrcInforme,
+            paraAbogado,
+            nombreClienteCaso,
           }),
           attachments: attachmentsInforme,
         }),
@@ -991,15 +1039,16 @@ Deno.serve(async (req) => {
     if (!apiKey) throw new Error('Falta RESEND_API_KEY en los secretos de Supabase')
 
     const from = Deno.env.get('RESEND_FROM') || 'SAR Consultores Integrales <onboarding@resend.dev>'
-    const nombreCliente = `${cliente?.nombre || ''} ${cliente?.apellido || ''}`.trim() || 'cliente'
     const tituloCaso = caso.titulo || 'su proceso'
-    const subject = `Se ha registrado una nueva actuación — ${tituloCaso}`
+    const subject = paraAbogado
+      ? `Actuación del proceso — ${tituloCaso}`
+      : `Se ha registrado una nueva actuación — ${tituloCaso}`
     const logoB64 = logoPngBase64()
     const logoSrc = logoB64
       ? 'cid:logo-sar'
       : (Deno.env.get('EMAIL_LOGO_URL') || 'https://portal-abogadossar.vercel.app/logo-sar.png')
     const htmlOpts = {
-      nombreCliente,
+      nombreCliente: nombreDestino,
       tituloCaso,
       radicado: caso.numero_radicado || null,
       nombreEtapa,
@@ -1010,6 +1059,8 @@ Deno.serve(async (req) => {
       conAdjunto,
       omitidos,
       logoSrc,
+      paraAbogado,
+      nombreClienteCaso,
     }
 
     const payload: Record<string, unknown> = {

@@ -56,6 +56,7 @@ export async function notificarActuacionCliente({
   documentIds = [],
   nota = null,
   tareas = [],
+  destinatario = 'cliente',
 }) {
   return invocarNotificacion({
     case_id: caseId,
@@ -63,6 +64,7 @@ export async function notificarActuacionCliente({
     document_ids: documentIds,
     nota: nota || undefined,
     tareas,
+    destinatario,
   })
 }
 
@@ -74,10 +76,11 @@ export async function notificarAudienciaCorreo({ audienciaId, cancelar = false, 
   })
 }
 
-export async function notificarInformeCliente({ caseId, pdfBase64, nombre }) {
+export async function notificarInformeCliente({ caseId, pdfBase64, nombre, destinatario = 'cliente' }) {
   return invocarNotificacion({
     case_id: caseId,
     informe_pdf: pdfBase64,
     informe_nombre: nombre,
+    destinatario,
   })
 }

@@ -496,6 +496,8 @@ function EtapasTab({ casoId, puedeBorrar = true, puedeEditar = true }) {
   const [vistaDoc, setVistaDoc] = useState(null)
   const [modalEnviar, setModalEnviar] = useState(null)
   const [envioSel, setEnvioSel] = useState({ nota: false, tareas: {}, docs: {} })
+  const [destino, setDestino] = useState('cliente')
+  const [contactos, setContactos] = useState(null)
   const [arrastrandoId, setArrastrandoId] = useState(null)
   const [sobreId, setSobreId] = useState(null)
   const [etapaAEliminar, setEtapaAEliminar] = useState(null)
@@ -750,9 +752,33 @@ function EtapasTab({ casoId, puedeBorrar = true, puedeEditar = true }) {
     }
   }
 
-  const abrirModalEnviar = (etapa) => {
+  const abrirModalEnviar = async (etapa) => {
     setModalEnviar(etapa)
     setEnvioSel({ nota: false, tareas: {}, docs: {} })
+    setDestino('cliente')
+    setContactos(null)
+    let { data, error } = await supabase
+      .from('cases')
+      .select('abogado_id, clients(nombre, apellido, correo), users!abogado_id(nombre, apellido, email)')
+      .eq('id', casoId)
+      .maybeSingle()
+    if (error) {
+      const fallback = await supabase
+        .from('cases')
+        .select('abogado_id, clients(nombre, apellido), users!abogado_id(nombre, apellido)')
+        .eq('id', casoId)
+        .maybeSingle()
+      data = fallback.data
+    }
+    const cli = Array.isArray(data?.clients) ? data.clients[0] : data?.clients
+    const abo = Array.isArray(data?.users) ? data.users[0] : data?.users
+    setContactos({
+      abogadoId: data?.abogado_id || null,
+      clienteNombre: `${cli?.nombre || ''} ${cli?.apellido || ''}`.trim(),
+      clienteCorreo: cli?.correo || '',
+      abogadoNombre: `${abo?.nombre || ''} ${abo?.apellido || ''}`.trim(),
+      abogadoCorreo: abo?.email || '',
+    })
   }
 
   const toggleEnvioDoc = (docId) => {
@@ -778,6 +804,10 @@ function EtapasTab({ casoId, puedeBorrar = true, puedeEditar = true }) {
       alert('Selecciona al menos un documento, una nota o una tarea.')
       return
     }
+    if (destino === 'abogado' && contactos && !contactos.abogadoId) {
+      alert('Este proceso no tiene un abogado asignado.')
+      return
+    }
 
     setEnviandoDoc(modalEnviar.id)
     try {
@@ -787,6 +817,7 @@ function EtapasTab({ casoId, puedeBorrar = true, puedeEditar = true }) {
         documentIds: docsElegidos.map((d) => d.id),
         nota: eligioNota ? modalEnviar.notas : null,
         tareas: tareas.filter((t) => envioSel.tareas[t.id]).map((t) => t.titulo),
+        destinatario: destino,
       })
       const omitidos = res.omitted?.length ? `\nNo se adjuntaron por tamaño: ${res.omitted.join(', ')}.` : ''
       const nAdj = res.attached_count || 0
@@ -1160,8 +1191,34 @@ function EtapasTab({ casoId, puedeBorrar = true, puedeEditar = true }) {
               <button style={styles.closeBtn} onClick={() => !enviandoDoc && setModalEnviar(null)}><X size={20} /></button>
             </div>
             <p style={{ margin: '0 0 14px', fontSize: '13px', color: '#636e72' }}>
-              {modalEnviar.nombre}. Elige qué enviar al correo del cliente.
+              {modalEnviar.nombre}. Elige qué incluir y a quién enviarlo.
             </p>
+            <div style={styles.destinoBox}>
+              <label style={{ ...styles.destinoOpcion, ...(destino === 'cliente' ? styles.destinoOpcionActiva : {}) }}>
+                <input type="radio" name="destino-envio" checked={destino === 'cliente'} onChange={() => setDestino('cliente')} />
+                <span>
+                  <strong>Cliente</strong>
+                  <span style={styles.destinoMeta}>
+                    {contactos
+                      ? `${contactos.clienteNombre || 'Sin nombre'}${contactos.clienteCorreo ? ` · ${contactos.clienteCorreo}` : ' · sin correo'}`
+                      : 'Cargando...'}
+                  </span>
+                </span>
+              </label>
+              <label style={{ ...styles.destinoOpcion, ...(destino === 'abogado' ? styles.destinoOpcionActiva : {}) }}>
+                <input type="radio" name="destino-envio" checked={destino === 'abogado'} onChange={() => setDestino('abogado')} />
+                <span>
+                  <strong>Abogado asignado</strong>
+                  <span style={styles.destinoMeta}>
+                    {contactos
+                      ? (contactos.abogadoId
+                        ? `${contactos.abogadoNombre || 'Sin nombre'}${contactos.abogadoCorreo ? ` · ${contactos.abogadoCorreo}` : ' · sin correo'}`
+                        : 'Este proceso no tiene abogado asignado')
+                      : 'Cargando...'}
+                  </span>
+                </span>
+              </label>
+            </div>
             <div style={styles.envioLista}>
               {(modalEnviar.notas || '').trim() ? (
                 <label style={styles.envioItem}>
@@ -1229,7 +1286,7 @@ function EtapasTab({ casoId, puedeBorrar = true, puedeEditar = true }) {
               onClick={enviarSeleccionEtapa}
               disabled={!!enviandoDoc}
             >
-              {enviandoDoc ? 'Enviando...' : 'Enviar al cliente'}
+              {enviandoDoc ? 'Enviando...' : (destino === 'abogado' ? 'Enviar al abogado' : 'Enviar al cliente')}
             </button>
           </div>
         </div>
@@ -1735,6 +1792,10 @@ const styles = {
   etapaAcciones: { display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 },
   selectEstado: { border: '1px solid #dfe6e9', borderRadius: '6px', padding: '4px 8px', fontSize: '12px', outline: 'none', cursor: 'pointer', backgroundColor: '#fff', fontWeight: '600' },
   modalEnviar: { backgroundColor: '#fff', borderRadius: '16px', padding: '24px', width: '100%', maxWidth: '520px', maxHeight: '85vh', display: 'flex', flexDirection: 'column' },
+  destinoBox: { display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '14px' },
+  destinoOpcion: { display: 'flex', alignItems: 'flex-start', gap: '10px', padding: '10px 12px', borderRadius: '8px', border: '1px solid #eef0f3', cursor: 'pointer', background: '#fff', fontSize: '13px', color: '#1a1a2e' },
+  destinoOpcionActiva: { border: '1px solid #0984e3', background: '#0984e310' },
+  destinoMeta: { display: 'block', fontSize: '12px', color: '#636e72', marginTop: '2px', fontWeight: 400 },
   envioLista: { display: 'flex', flexDirection: 'column', gap: '6px', overflowY: 'auto', maxHeight: '50vh', marginBottom: '16px' },
   envioGrupo: { margin: '10px 0 4px', fontSize: '11px', fontWeight: '700', color: '#b2bec3', textTransform: 'uppercase' },
   envioItem: { display: 'flex', alignItems: 'flex-start', gap: '10px', fontSize: '13px', color: '#2d3436', backgroundColor: '#f8f9fb', borderRadius: '8px', padding: '8px 10px', cursor: 'pointer' },

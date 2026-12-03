@@ -523,7 +523,7 @@ export default function Estadisticas({ onAbrirCaso }) {
             <div style={styles.cardHead}>
               <h3 style={{ ...styles.cardTitle, display: 'flex', alignItems: 'center', gap: '8px' }}>
                 <Clock size={16} color="#d63031" />
-                Procesos quietos
+                Procesos sin movimiento
               </h3>
               <span style={styles.cardTagAlerta}>
                 {quietosFiltrados.length} {quietosFiltrados.length === 1 ? 'proceso' : 'procesos'}
@@ -542,7 +542,7 @@ export default function Estadisticas({ onAbrirCaso }) {
                   <span>Abogado</span>
                   <span>Estado</span>
                   <span>Última actividad</span>
-                  <span>Tiempo quieto</span>
+                  <span>Sin movimiento</span>
                 </div>
                 {quietosFiltrados.map(c => (
                   <div

@@ -156,6 +156,7 @@ export default function InformeCliente({ casoId, onClose }) {
   const [loading, setLoading] = useState(true)
   const [generandoPdf, setGenerandoPdf] = useState(false)
   const [enviandoPdf, setEnviandoPdf] = useState(false)
+  const [destino, setDestino] = useState('cliente')
 
   const fetchDatos = async () => {
     setLoading(true)
@@ -164,7 +165,7 @@ export default function InformeCliente({ casoId, onClose }) {
     let casoData = null
     const full = await supabase
       .from('cases')
-      .select('*, clients(nombre, apellido), users!abogado_id(nombre, apellido), juzgados(nombre, ciudad)')
+      .select('*, clients(nombre, apellido, correo), users!abogado_id(nombre, apellido, email), juzgados(nombre, ciudad)')
       .eq('id', casoId)
       .single()
 
@@ -441,7 +442,18 @@ export default function InformeCliente({ casoId, onClose }) {
 
   const enviarPdf = async () => {
     if (ocupadoPdf) return
-    const sigue = window.confirm('Se enviará al correo del cliente el PDF tal como está en la vista previa.')
+    const clienteRel = Array.isArray(caso?.clients) ? caso.clients[0] : caso?.clients
+    const abogadoRel = Array.isArray(caso?.users) ? caso.users[0] : caso?.users
+    const nombreCliente = nombreCompleto(clienteRel) || 'el cliente'
+    const nombreAbogado = nombreCompleto(abogadoRel)
+    if (destino === 'abogado' && !caso?.abogado_id) {
+      alert('Este proceso no tiene un abogado asignado.')
+      return
+    }
+    const quien = destino === 'abogado'
+      ? `al abogado asignado${nombreAbogado ? ` (${nombreAbogado})` : ''}`
+      : `al cliente (${nombreCliente})`
+    const sigue = window.confirm(`Se enviará ${quien} el PDF tal como está en la vista previa.`)
     if (!sigue) return
     setEnviandoPdf(true)
     try {
@@ -458,6 +470,7 @@ export default function InformeCliente({ casoId, onClose }) {
           caseId: casoId,
           pdfBase64,
           nombre: listo.archivo,
+          destinatario: destino,
         })
       } catch (e) {
         const msg = e?.message || String(e)
@@ -509,6 +522,7 @@ export default function InformeCliente({ casoId, onClose }) {
         caseId: casoId,
         documentIds: [doc.id],
         nota: 'Se adjunta el informe de avance del proceso.',
+        destinatario: destino,
       })
     } finally {
       await supabase.from('documents').delete().eq('id', doc.id)
@@ -592,12 +606,22 @@ export default function InformeCliente({ casoId, onClose }) {
             >
               <Download size={16} /> {generandoPdf ? 'Generando PDF...' : 'Descargar PDF'}
             </button>
+            <select
+              style={styles.selectDestino}
+              value={destino}
+              onChange={e => setDestino(e.target.value)}
+              disabled={ocupadoPdf}
+              title="A quién se envía el informe"
+            >
+              <option value="cliente">Al cliente</option>
+              <option value="abogado">Al abogado</option>
+            </select>
             <button
               type="button"
               style={{ ...styles.btnEnviar, opacity: ocupadoPdf ? 0.7 : 1 }}
               onClick={enviarPdf}
               disabled={ocupadoPdf}
-              title="Envía al correo del cliente el PDF de la vista previa."
+              title={destino === 'abogado' ? 'Envía el PDF al abogado asignado.' : 'Envía el PDF al correo del cliente.'}
             >
               <Mail size={16} /> {enviandoPdf ? 'Enviando...' : 'Enviar'}
             </button>
@@ -1195,6 +1219,16 @@ const styles = {
     backgroundColor: '#1a1a2e', color: '#c9a84c', border: 'none',
     padding: '8px 16px', borderRadius: '8px', cursor: 'pointer',
     fontWeight: 600, fontSize: '13px',
+  },
+  selectDestino: {
+    padding: '8px 10px',
+    borderRadius: '8px',
+    border: '1px solid #c9a84c',
+    background: '#fff',
+    color: '#1a1a2e',
+    fontSize: '13px',
+    fontWeight: 600,
+    cursor: 'pointer',
   },
   btnEnviar: {
     display: 'flex', alignItems: 'center', gap: '6px',
