@@ -16,6 +16,7 @@ import Estadisticas from './Estadisticas'
 import NotificacionesCampana from '../components/NotificacionesCampana'
 import InformeAbogado from './InformeAbogado'
 import { veEstadisticas, ROLES_ASIGNABLES_CASO, etiquetaRolAsignacion } from '../lib/permisos'
+import { esDocx, esDocAntiguo, htmlDeDocx } from '../lib/vistaWord'
 
 const STAFF_ROLES = ['abogado', 'socio', 'asistente', 'contador']
 const OPS_ROLES = [...STAFF_ROLES, 'cliente']
@@ -184,6 +185,11 @@ export default function DashboardAdmin({ session, userProfile }) {
               userProfile={userProfile}
               onIrAudiencias={() => setActivePage('audiencias')}
               onIrHonorarios={() => setActivePage('honorarios')}
+              onAbrirCaso={(id) => {
+                setCasoInicialId(id)
+                setTabCasoInicial(null)
+                setActivePage('casos')
+              }}
             />
             <div>
               <p style={styles.userName}>{nombreUsuario}{userProfile?.apellido ? ` ${userProfile.apellido}` : ''}</p>
@@ -574,12 +580,29 @@ function AdminAbogados({ esSuperadmin, esAsistente = false, userProfile }) {
 
   const verArchivoEquipo = async (abogado, spec) => {
     if (vistaContrato?.url) URL.revokeObjectURL(vistaContrato.url)
-    const url = await abrirArchivoEquipo(abogado, spec)
-    if (!url) return
+    const ruta = abogado?.[spec.urlKey]
+    if (!ruta) return
+    const { data, error } = await supabase.storage.from('contratos').download(ruta)
+    if (error || !data) {
+      alert('No se pudo abrir el archivo: ' + (error?.message || 'archivo no encontrado'))
+      return
+    }
+    const nombre = abogado[spec.nombreKey] || spec.titulo
+    const tipo = data.type || ''
+    let html = null
+    if (esDocx(nombre, tipo)) {
+      try {
+        html = await htmlDeDocx(data)
+      } catch {
+        html = ''
+      }
+    }
     setVistaContrato({
-      url,
-      nombre: abogado[spec.nombreKey] || spec.titulo,
+      url: URL.createObjectURL(data),
+      nombre,
       abogado: `${abogado.nombre || ''} ${abogado.apellido || ''}`.trim(),
+      html,
+      tipo,
     })
   }
 
@@ -868,12 +891,16 @@ function AdminAbogados({ esSuperadmin, esAsistente = false, userProfile }) {
             </div>
             {esImagenNombre(vistaContrato.nombre) ? (
               <img src={vistaContrato.url} alt={vistaContrato.nombre} style={{ width: '100%', maxHeight: '70vh', objectFit: 'contain', background: '#f8f9fa', borderRadius: '8px' }} />
-            ) : esPdfNombre(vistaContrato.nombre) ? (
+            ) : esPdfNombre(vistaContrato.nombre) && !esDocx(vistaContrato.nombre, vistaContrato.tipo) ? (
               <iframe src={vistaContrato.url} title={vistaContrato.nombre} style={{ width: '100%', height: '70vh', border: 'none', borderRadius: '8px', background: '#f8f9fa' }} />
+            ) : vistaContrato.html ? (
+              <div className="vista-word" style={{ overflow: 'auto', maxHeight: '70vh', padding: '8px 18px 18px', background: '#fff', border: '1px solid #eef0f3', borderRadius: '8px' }} dangerouslySetInnerHTML={{ __html: vistaContrato.html }} />
             ) : (
               <div style={{ padding: '40px 20px', textAlign: 'center' }}>
                 <p style={{ color: '#636e72', marginBottom: '12px' }}>
-                  Vista previa no disponible para este tipo de archivo (Word). Puedes descargarlo.
+                  {esDocAntiguo(vistaContrato.nombre, vistaContrato.tipo)
+                    ? 'Este Word es .doc, el formato antiguo. El portal muestra los .docx. Descárgalo para abrirlo.'
+                    : 'Vista previa no disponible para este archivo. Puedes descargarlo.'}
                 </p>
                 <a href={vistaContrato.url} download={vistaContrato.nombre} style={{ ...styles.btnAcceso, display: 'inline-flex', textDecoration: 'none' }}>
                   <Download size={14} /> Descargar

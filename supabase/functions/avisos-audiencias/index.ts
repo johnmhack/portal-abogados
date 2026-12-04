@@ -129,6 +129,7 @@ function htmlAviso(opts: {
   filas: string
   logoSrc: string
   nombre?: string
+  cierre?: string
 }) {
   return `<!DOCTYPE html>
 <html lang="es">
@@ -153,7 +154,7 @@ function htmlAviso(opts: {
             <table width="100%" cellpadding="0" cellspacing="0" style="background:#f8f5ec;border-radius:8px;">
               <tr><td style="padding:8px 20px;">${opts.filas}</td></tr>
             </table>
-            <p style="margin:18px 0 0;">El archivo adjunto actualiza la cita en el calendario.</p>
+            <p style="margin:18px 0 0;">${opts.cierre || 'El archivo adjunto actualiza la cita en el calendario.'}</p>
           </td>
         </tr>
       </table>
@@ -165,6 +166,192 @@ function htmlAviso(opts: {
 
 function fila(etiqueta: string, valor: string) {
   return `<p style="margin:8px 0;font-size:14px;"><strong>${etiqueta}:</strong> ${valor}</p>`
+}
+
+function hoyBogota() {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Bogota',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date())
+}
+
+function diasHasta(fecha: string, hoy: string) {
+  const [y, m, d] = fecha.slice(0, 10).split('-').map(Number)
+  const [hy, hm, hd] = hoy.split('-').map(Number)
+  return Math.round((Date.UTC(y, m - 1, d) - Date.UTC(hy, hm - 1, hd)) / 86400000)
+}
+
+function fechaLegible(fecha: string) {
+  const [y, m, d] = fecha.slice(0, 10).split('-').map(Number)
+  return new Intl.DateTimeFormat('es-CO', {
+    dateStyle: 'full',
+    timeZone: 'America/Bogota',
+  }).format(new Date(Date.UTC(y, m - 1, d, 17)))
+}
+
+async function revisarTerminos(
+  admin: ReturnType<typeof createClient>,
+  apiKey: string,
+  from: string,
+  logoSrc: string,
+  logo: string | null,
+) {
+  const hoy = hoyBogota()
+  const [hy, hm, hd] = hoy.split('-').map(Number)
+  const hasta = new Date(Date.UTC(hy, hm - 1, hd + 3)).toISOString().slice(0, 10)
+  const enviados: { id: string; tipo: string; titulo: string }[] = []
+  const errores: { id: string; error: string }[] = []
+
+  const [tareasRes, etapasRes] = await Promise.all([
+    admin
+      .from('tasks')
+      .select('id, titulo, fecha_termino, aviso_3d_para, aviso_vence_para, case_id, cases(titulo, numero_radicado, abogado_id)')
+      .eq('completado', false)
+      .not('fecha_termino', 'is', null)
+      .lte('fecha_termino', hasta),
+    admin
+      .from('case_stages')
+      .select('id, nombre, fecha_termino, aviso_3d_para, aviso_vence_para, estado, case_id, cases(titulo, numero_radicado, abogado_id)')
+      .not('fecha_termino', 'is', null)
+      .lte('fecha_termino', hasta),
+  ])
+  if (tareasRes.error) throw new Error('Error al leer términos de tareas: ' + tareasRes.error.message)
+  if (etapasRes.error) throw new Error('Error al leer términos de etapas: ' + etapasRes.error.message)
+
+  type Pendiente = {
+    id: string
+    tabla: 'tasks' | 'case_stages'
+    titulo: string
+    clase: string
+    fecha: string
+    aviso3: string | null
+    avisoVence: string | null
+    caseId: string
+    casoTitulo: string
+    radicado: string
+    abogadoId: string | null
+  }
+
+  const pendientes: Pendiente[] = []
+  for (const t of tareasRes.data || []) {
+    const caso = Array.isArray(t.cases) ? t.cases[0] : t.cases
+    if (!t.fecha_termino) continue
+    pendientes.push({
+      id: t.id,
+      tabla: 'tasks',
+      titulo: t.titulo || 'Tarea',
+      clase: 'Tarea',
+      fecha: String(t.fecha_termino).slice(0, 10),
+      aviso3: t.aviso_3d_para ? String(t.aviso_3d_para).slice(0, 10) : null,
+      avisoVence: t.aviso_vence_para ? String(t.aviso_vence_para).slice(0, 10) : null,
+      caseId: t.case_id,
+      casoTitulo: caso?.titulo || 'Caso',
+      radicado: caso?.numero_radicado || '',
+      abogadoId: caso?.abogado_id || null,
+    })
+  }
+  for (const e of etapasRes.data || []) {
+    if (e.estado === 'completado' || e.estado === 'omitido' || !e.fecha_termino) continue
+    const caso = Array.isArray(e.cases) ? e.cases[0] : e.cases
+    pendientes.push({
+      id: e.id,
+      tabla: 'case_stages',
+      titulo: e.nombre || 'Etapa',
+      clase: 'Etapa',
+      fecha: String(e.fecha_termino).slice(0, 10),
+      aviso3: e.aviso_3d_para ? String(e.aviso_3d_para).slice(0, 10) : null,
+      avisoVence: e.aviso_vence_para ? String(e.aviso_vence_para).slice(0, 10) : null,
+      caseId: e.case_id,
+      casoTitulo: caso?.titulo || 'Caso',
+      radicado: caso?.numero_radicado || '',
+      abogadoId: caso?.abogado_id || null,
+    })
+  }
+
+  const idsAbogado = [...new Set(pendientes.map((p) => p.abogadoId).filter((id): id is string => !!id))]
+  const correoPorAbogado = new Map<string, string>()
+  if (idsAbogado.length) {
+    const { data: abogados } = await admin.from('users').select('id, email').in('id', idsAbogado)
+    for (const abogado of abogados || []) {
+      if (abogado?.id && abogado.email) correoPorAbogado.set(abogado.id, abogado.email)
+    }
+  }
+
+  for (const item of pendientes) {
+    const dias = diasHasta(item.fecha, hoy)
+    const venceHoyOPaso = dias <= 0
+    if (venceHoyOPaso && item.avisoVence === item.fecha) continue
+    if (!venceHoyOPaso && item.aviso3 === item.fecha) continue
+
+    const correos = [...CORREOS_AVISO_AUDIENCIA]
+    agregarCorreo(correos, item.abogadoId ? correoPorAbogado.get(item.abogadoId) : null)
+    const proceso = item.radicado ? `${item.casoTitulo} / ${item.radicado}` : item.casoTitulo
+    const cuando = fechaLegible(item.fecha)
+    const tituloAviso = dias < 0
+      ? 'Término vencido'
+      : dias === 0
+        ? 'Término vence hoy'
+        : `Término: faltan ${dias} día${dias === 1 ? '' : 's'}`
+    const intro = dias < 0
+      ? `El término de esta ${item.clase.toLowerCase()} ya se cumplió y sigue pendiente.`
+      : dias === 0
+        ? `El término de esta ${item.clase.toLowerCase()} vence hoy.`
+        : `Faltan ${dias} día${dias === 1 ? '' : 's'} para el término de esta ${item.clase.toLowerCase()}.`
+    const filasHtml = [
+      fila('Proceso', escapeHtml(proceso)),
+      fila(item.clase, escapeHtml(item.titulo)),
+      fila('Término', escapeHtml(cuando)),
+    ].join('')
+
+    const attachments: Record<string, string>[] = []
+    if (logo) {
+      attachments.push({
+        filename: 'logo-sar.png',
+        content: logo,
+        content_id: 'logo-sar',
+        content_type: 'image/png',
+      })
+    }
+
+    const res = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        from,
+        to: correos,
+        subject: `${tituloAviso} — ${item.titulo} — ${item.casoTitulo}`,
+        html: htmlAviso({
+          tituloAviso,
+          intro,
+          filas: filasHtml,
+          logoSrc,
+          cierre: 'Aviso para el abogado del caso y para la administración del despacho. Completar la etapa o la tarea detiene los siguientes avisos.',
+        }),
+        attachments: attachments.length ? attachments : undefined,
+      }),
+    })
+
+    if (!res.ok) {
+      errores.push({ id: item.id, error: await res.text() })
+      continue
+    }
+
+    const marca = venceHoyOPaso
+      ? { aviso_vence_para: item.fecha, aviso_3d_para: item.fecha }
+      : { aviso_3d_para: item.fecha }
+    const { error: marcaError } = await admin.from(item.tabla).update(marca).eq('id', item.id)
+    if (marcaError) {
+      errores.push({ id: item.id, error: 'Correo enviado, no se pudo marcar: ' + marcaError.message })
+    }
+    enviados.push({ id: item.id, tipo: venceHoyOPaso ? 'vence' : '3d', titulo: item.titulo })
+  }
+
+  return { enviados, errores }
 }
 
 Deno.serve(async (req) => {
@@ -365,7 +552,17 @@ Deno.serve(async (req) => {
       enviados.push({ id: aud.id, tipo, titulo: aud.titulo || 'Audiencia' })
     }
 
-    return new Response(JSON.stringify({ success: true, enviados, errores }), {
+    let terminos: { enviados: { id: string; tipo: string; titulo: string }[]; errores: { id: string; error: string }[] } = {
+      enviados: [],
+      errores: [],
+    }
+    try {
+      terminos = await revisarTerminos(admin, apiKey, from, logoSrc, logo)
+    } catch (error) {
+      terminos.errores.push({ id: 'terminos', error: error?.message || 'Error al revisar términos' })
+    }
+
+    return new Response(JSON.stringify({ success: true, enviados, errores, terminos }), {
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     })
   } catch (error) {

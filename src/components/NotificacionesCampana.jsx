@@ -97,10 +97,11 @@ export async function notificarHonorario({ caseId, titulo, mensaje }) {
   if (error) console.log('notificarHonorario:', error.message)
 }
 
-export default function NotificacionesCampana({ userProfile, onIrAudiencias, onIrHonorarios }) {
+export default function NotificacionesCampana({ userProfile, onIrAudiencias, onIrHonorarios, onAbrirCaso }) {
   const [abierto, setAbierto] = useState(false)
   const [items, setItems] = useState([])
   const [proximas, setProximas] = useState([])
+  const [terminos, setTerminos] = useState([])
   const [loading, setLoading] = useState(false)
   const ref = useRef(null)
 
@@ -120,7 +121,7 @@ export default function NotificacionesCampana({ userProfile, onIrAudiencias, onI
     if (!userProfile?.id) return
     setLoading(true)
 
-    const [{ data: notifs }, audienciasRes, honorariosRes] = await Promise.all([
+    const [{ data: notifs }, audienciasRes, honorariosRes, terminosRes] = await Promise.all([
       supabase
         .from('notifications')
         .select('*')
@@ -130,15 +131,17 @@ export default function NotificacionesCampana({ userProfile, onIrAudiencias, onI
         .limit(30),
       cargarProximasAudiencias(userProfile),
       cargarProximosHonorarios(userProfile),
+      cargarTerminos(userProfile),
     ])
 
     setItems((notifs || []).filter(n => !esAvisoDeAbono(n)))
     setProximas([...(honorariosRes || []), ...(audienciasRes || [])])
+    setTerminos(terminosRes || [])
     setLoading(false)
   }
 
   const noLeidas = items.filter(n => !n.leida).length
-  const badge = noLeidas + proximas.length
+  const badge = noLeidas + proximas.length + terminos.length
 
   const marcarLeida = async (id) => {
     await supabase.from('notifications').update({ leida: true }).eq('id', id)
@@ -206,7 +209,26 @@ export default function NotificacionesCampana({ userProfile, onIrAudiencias, onI
               )}
 
               {items.length > 0 && <p style={s.seccion}>Actividad</p>}
-              {items.length === 0 && proximas.length === 0 && (
+              {terminos.length > 0 && (
+                <>
+                  <p style={s.seccion}>Términos</p>
+                  {terminos.map(a => (
+                    <button
+                      key={`term-${a.origen}-${a.id}`}
+                      style={{ ...s.item, ...s.itemAlerta }}
+                      onClick={() => {
+                        setAbierto(false)
+                        onAbrirCaso?.(a.case_id)
+                      }}
+                    >
+                      <p style={s.itemTitulo}>{a.titulo}</p>
+                      <p style={s.itemMsg}>{a.mensaje}</p>
+                    </button>
+                  ))}
+                </>
+              )}
+
+              {items.length === 0 && proximas.length === 0 && terminos.length === 0 && (
                 <p style={s.empty}>No tienes notificaciones</p>
               )}
               {items.map(n => (
@@ -306,6 +328,93 @@ async function cargarProximosHonorarios(userProfile) {
     tipoAlerta: 'honorario',
     vencida: c.fecha_vencimiento && c.fecha_vencimiento < hoyIso,
   }))
+}
+
+function isoLocal(d) {
+  const p = (n) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
+}
+
+function diasHastaFecha(fecha, hoy) {
+  const [y, m, d] = String(fecha).slice(0, 10).split('-').map(Number)
+  const [hy, hm, hd] = hoy.split('-').map(Number)
+  return Math.round((Date.UTC(y, m - 1, d) - Date.UTC(hy, hm - 1, hd)) / 86400000)
+}
+
+function textoDiasTermino(dias) {
+  if (dias < 0) return dias === -1 ? 'Venció ayer' : `Venció hace ${-dias} días`
+  if (dias === 0) return 'Vence hoy'
+  if (dias === 1) return 'Vence mañana'
+  return `Vence en ${dias} días`
+}
+
+async function cargarTerminos(userProfile) {
+  if (!userProfile?.id || userProfile.rol === 'cliente') return []
+
+  const hoy = new Date()
+  const hasta = new Date(hoy)
+  hasta.setDate(hasta.getDate() + 5)
+  const hoyIso = isoLocal(hoy)
+  const hastaIso = isoLocal(hasta)
+
+  const [tareasRes, etapasRes] = await Promise.all([
+    supabase
+      .from('tasks')
+      .select('id, titulo, fecha_termino, case_id, cases!inner(titulo, abogado_id)')
+      .eq('completado', false)
+      .not('fecha_termino', 'is', null)
+      .lte('fecha_termino', hastaIso)
+      .order('fecha_termino', { ascending: true })
+      .limit(20),
+    supabase
+      .from('case_stages')
+      .select('id, nombre, fecha_termino, estado, case_id, cases!inner(titulo, abogado_id)')
+      .not('fecha_termino', 'is', null)
+      .lte('fecha_termino', hastaIso)
+      .order('fecha_termino', { ascending: true })
+      .limit(20),
+  ])
+
+  if (tareasRes.error) console.log('terminos tareas:', tareasRes.error.message)
+  if (etapasRes.error) console.log('terminos etapas:', etapasRes.error.message)
+
+  const verTodo = veTodoElDespacho(userProfile.rol)
+  const entra = (fila) => {
+    const caso = Array.isArray(fila.cases) ? fila.cases[0] : fila.cases
+    if (!verTodo && caso?.abogado_id !== userProfile.id) return false
+    return true
+  }
+
+  const tareas = (tareasRes.data || []).filter(entra).map(t => {
+    const caso = Array.isArray(t.cases) ? t.cases[0] : t.cases
+    const dias = diasHastaFecha(t.fecha_termino, hoyIso)
+    return {
+      id: t.id,
+      origen: 'tarea',
+      case_id: t.case_id,
+      titulo: dias < 0 ? 'Término vencido' : dias === 0 ? 'Término vence hoy' : 'Término próximo',
+      mensaje: `${t.titulo} · ${caso?.titulo || 'Caso'} · ${textoDiasTermino(dias)}`,
+      dias,
+    }
+  })
+
+  const etapas = (etapasRes.data || [])
+    .filter(e => !['completado', 'omitido'].includes(e.estado))
+    .filter(entra)
+    .map(e => {
+      const caso = Array.isArray(e.cases) ? e.cases[0] : e.cases
+      const dias = diasHastaFecha(e.fecha_termino, hoyIso)
+      return {
+        id: e.id,
+        origen: 'etapa',
+        case_id: e.case_id,
+        titulo: dias < 0 ? 'Término vencido' : dias === 0 ? 'Término vence hoy' : 'Término próximo',
+        mensaje: `${e.nombre} · ${caso?.titulo || 'Caso'} · ${textoDiasTermino(dias)}`,
+        dias,
+      }
+    })
+
+  return [...tareas, ...etapas].sort((a, b) => a.dias - b.dias).slice(0, 12)
 }
 
 const s = {

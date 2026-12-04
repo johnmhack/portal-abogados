@@ -10,6 +10,12 @@ body {
   color: #2d3436;
 }
 
+.vista-word p { margin: 0 0 10px; }
+.vista-word h1, .vista-word h2, .vista-word h3 { margin: 14px 0 8px; font-size: 16px; }
+.vista-word table { width: 100%; border-collapse: collapse; margin: 10px 0; }
+.vista-word td, .vista-word th { border: 1px solid #e6e9ee; padding: 6px 8px; vertical-align: top; }
+.vista-word ul, .vista-word ol { margin: 0 0 10px 20px; }
+
 :root {
   --primary: #1a1a2e;
   --secondary: #16213e;

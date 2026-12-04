@@ -8,6 +8,29 @@ import PartesCaso from '../components/PartesCaso'
 import { puedeEliminar, veContactoCliente, puedeEditarCaso, casoConCandado, veTodoElDespacho, puedeVerHonorarios } from '../lib/permisos'
 import { insertarDocumento } from '../lib/documentos'
 
+function isoHoy() {
+  const d = new Date()
+  const p = (n) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
+}
+
+function diasHastaTermino(fecha) {
+  if (!fecha) return null
+  const [y, m, d] = String(fecha).slice(0, 10).split('-').map(Number)
+  const [hy, hm, hd] = isoHoy().split('-').map(Number)
+  return Math.round((Date.UTC(y, m - 1, d) - Date.UTC(hy, hm - 1, hd)) / 86400000)
+}
+
+function textoTermino(fecha) {
+  const dias = diasHastaTermino(fecha)
+  if (dias == null) return null
+  if (dias < 0) return { texto: dias === -1 ? 'Venció ayer' : `Venció hace ${-dias} días`, color: '#d63031' }
+  if (dias === 0) return { texto: 'Vence hoy', color: '#d63031' }
+  if (dias === 1) return { texto: 'Vence mañana', color: '#e17055' }
+  if (dias <= 3) return { texto: `Vence en ${dias} días`, color: '#e17055' }
+  return { texto: `Vence en ${dias} días`, color: '#636e72' }
+}
+
 export default function DetalleCaso({ casoId, onBack, userProfile, tabInicial = null }) {
   const [caso, setCaso] = useState(null)
   const veHonorarios = puedeVerHonorarios(userProfile?.rol)
@@ -490,6 +513,7 @@ function EtapasTab({ casoId, puedeBorrar = true, puedeEditar = true }) {
   const [modalNueva, setModalNueva] = useState(false)
   const [nueva, setNueva] = useState({ nombre: '', notas: '' })
   const [nuevaTarea, setNuevaTarea] = useState({})
+  const [terminoNuevaTarea, setTerminoNuevaTarea] = useState({})
   const [subiendoStage, setSubiendoStage] = useState(null)
   const [subiendoTarea, setSubiendoTarea] = useState(null)
   const [enviandoDoc, setEnviandoDoc] = useState(null)
@@ -845,9 +869,40 @@ function EtapasTab({ casoId, puedeBorrar = true, puedeEditar = true }) {
   const agregarTareaEtapa = async (stageId) => {
     const titulo = (nuevaTarea[stageId] || '').trim()
     if (!titulo) return
-    await supabase.from('tasks').insert([{ case_id: casoId, stage_id: stageId, titulo }])
+    const fecha = terminoNuevaTarea[stageId] || null
+    const { error } = await supabase.from('tasks').insert([{
+      case_id: casoId,
+      stage_id: stageId,
+      titulo,
+      fecha_termino: fecha,
+    }])
+    if (error) {
+      alert('No se pudo crear la tarea: ' + error.message)
+      return
+    }
     setNuevaTarea({ ...nuevaTarea, [stageId]: '' })
+    setTerminoNuevaTarea({ ...terminoNuevaTarea, [stageId]: '' })
     fetchTodo()
+  }
+
+  const guardarTerminoTarea = async (id, fecha) => {
+    const { error } = await supabase.from('tasks').update({
+      fecha_termino: fecha || null,
+      aviso_3d_para: null,
+      aviso_vence_para: null,
+    }).eq('id', id)
+    if (error) alert('No se pudo guardar el término: ' + error.message)
+    else fetchTodo()
+  }
+
+  const guardarTerminoEtapa = async (id, fecha) => {
+    const { error } = await supabase.from('case_stages').update({
+      fecha_termino: fecha || null,
+      aviso_3d_para: null,
+      aviso_vence_para: null,
+    }).eq('id', id)
+    if (error) alert('No se pudo guardar el término: ' + error.message)
+    else fetchTodo()
   }
 
   const toggleTareaEtapa = async (id, completado) => {
@@ -956,6 +1011,11 @@ function EtapasTab({ casoId, puedeBorrar = true, puedeEditar = true }) {
                     <span style={{ fontSize: '14px', fontWeight: '600', color: '#1a1a2e' }}>{etapa.nombre}</span>
                     <span style={{ fontSize: '11px', color: '#b2bec3' }}>
                       {docs.length + docsTareasCount} docs · {tareas.length} tareas {abierta ? '▲' : '▼'}
+                      {etapa.fecha_termino && textoTermino(etapa.fecha_termino) && (
+                        <span style={{ color: textoTermino(etapa.fecha_termino).color, fontWeight: 700 }}>
+                          {' '}· Término: {textoTermino(etapa.fecha_termino).texto}
+                        </span>
+                      )}
                     </span>
                   </button>
                   <div style={styles.etapaAcciones}>
@@ -1027,6 +1087,18 @@ function EtapasTab({ casoId, puedeBorrar = true, puedeEditar = true }) {
                       onChange={e => guardarCampo(etapa.id, { fecha: e.target.value || null })}
                     />
 
+                    <label style={styles.etapaLabel}>Término</label>
+                    <input
+                      type="date"
+                      style={styles.input}
+                      value={etapa.fecha_termino || ''}
+                      disabled={!puedeEditar}
+                      onChange={e => guardarTerminoEtapa(etapa.id, e.target.value)}
+                    />
+                    <p style={{ margin: '-4px 0 8px', fontSize: '11px', color: '#8a94a6' }}>
+                      Avisa en la campana y por correo al abogado del caso y a administración cuando falten 3 días, el día que vence y si se pasa. Se apaga al completar la etapa.
+                    </p>
+
                     <label style={styles.etapaLabel}>Notas</label>
                     <textarea
                       style={{ ...styles.input, height: '70px', resize: 'none' }}
@@ -1097,11 +1169,26 @@ function EtapasTab({ casoId, puedeBorrar = true, puedeEditar = true }) {
                               disabled={!puedeEditar}
                               style={{ cursor: puedeEditar ? 'pointer' : 'default', width: '16px', height: '16px' }}
                             />
-                            <span style={{
-                              fontSize: '13px',
-                              color: t.completado ? '#8a94a6' : '#2d3436',
-                              flex: 1
-                            }}>{t.titulo}</span>
+                            <span style={{ flex: 1, minWidth: 0 }}>
+                              <span style={{
+                                fontSize: '13px',
+                                color: t.completado ? '#8a94a6' : '#2d3436',
+                              }}>{t.titulo}</span>
+                              {t.fecha_termino && textoTermino(t.fecha_termino) && (
+                                <span style={{ display: 'block', fontSize: '11px', fontWeight: 700, color: textoTermino(t.fecha_termino).color }}>
+                                  Término: {textoTermino(t.fecha_termino).texto}
+                                </span>
+                              )}
+                            </span>
+                            {puedeEditar && (
+                              <input
+                                type="date"
+                                title="Término de la tarea"
+                                value={t.fecha_termino || ''}
+                                onChange={e => guardarTerminoTarea(t.id, e.target.value)}
+                                style={{ ...styles.input, width: '142px', padding: '4px 8px', fontSize: '12px' }}
+                              />
+                            )}
                             {puedeBorrar && (
                               <button style={styles.btnTareaEliminar} onClick={() => eliminarTareaEtapa(t.id)}>
                                 <X size={14} />
@@ -1162,13 +1249,20 @@ function EtapasTab({ casoId, puedeBorrar = true, puedeEditar = true }) {
                       )
                     })}
                     {puedeEditar && (
-                      <div style={{ display: 'flex', gap: '8px' }}>
+                      <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
                         <input
-                          style={{ ...styles.input, flex: 1 }}
-                          placeholder="Nueva tarea de esta etapa..."
+                          style={{ ...styles.input, flex: 1, minWidth: '160px' }}
+                          placeholder="Nueva tarea, ej. Subsanar inadmisión..."
                           value={nuevaTarea[etapa.id] || ''}
                           onChange={e => setNuevaTarea({ ...nuevaTarea, [etapa.id]: e.target.value })}
                           onKeyDown={e => e.key === 'Enter' && agregarTareaEtapa(etapa.id)}
+                        />
+                        <input
+                          type="date"
+                          title="Término"
+                          style={{ ...styles.input, width: '150px' }}
+                          value={terminoNuevaTarea[etapa.id] || ''}
+                          onChange={e => setTerminoNuevaTarea({ ...terminoNuevaTarea, [etapa.id]: e.target.value })}
                         />
                         <button style={styles.btnAgregarMini} onClick={() => agregarTareaEtapa(etapa.id)}>
                           <Plus size={16} />
@@ -1316,6 +1410,7 @@ function TareasTab({ casoId, puedeBorrar = true, puedeEditar = true }) {
   const [tareas, setTareas] = useState([])
   const [docsPorTarea, setDocsPorTarea] = useState({})
   const [nueva, setNueva] = useState('')
+  const [terminoNueva, setTerminoNueva] = useState('')
   const [subiendoTarea, setSubiendoTarea] = useState(null)
   const [vistaDoc, setVistaDoc] = useState(null)
 
@@ -1346,9 +1441,28 @@ function TareasTab({ casoId, puedeBorrar = true, puedeEditar = true }) {
 
   const agregar = async () => {
     if (!nueva.trim()) return
-    await supabase.from('tasks').insert([{ case_id: casoId, titulo: nueva }])
+    const { error } = await supabase.from('tasks').insert([{
+      case_id: casoId,
+      titulo: nueva,
+      fecha_termino: terminoNueva || null,
+    }])
+    if (error) {
+      alert('No se pudo crear la tarea: ' + error.message)
+      return
+    }
     setNueva('')
+    setTerminoNueva('')
     fetchTareas()
+  }
+
+  const guardarTermino = async (id, fecha) => {
+    const { error } = await supabase.from('tasks').update({
+      fecha_termino: fecha || null,
+      aviso_3d_para: null,
+      aviso_vence_para: null,
+    }).eq('id', id)
+    if (error) alert('No se pudo guardar el término: ' + error.message)
+    else fetchTareas()
   }
 
   const toggleTarea = async (id, completado) => {
@@ -1418,6 +1532,7 @@ function TareasTab({ casoId, puedeBorrar = true, puedeEditar = true }) {
       {puedeEditar && (
         <div style={styles.inputRow}>
           <input style={{ ...styles.input, flex: 1 }} placeholder="Nueva tarea general del caso..." value={nueva} onChange={e => setNueva(e.target.value)} onKeyDown={e => e.key === 'Enter' && agregar()} />
+          <input type="date" title="Término" style={{ ...styles.input, width: '150px' }} value={terminoNueva} onChange={e => setTerminoNueva(e.target.value)} />
           <button style={styles.btnAgregar} onClick={agregar}><Plus size={18} /> Agregar</button>
         </div>
       )}
@@ -1435,7 +1550,21 @@ function TareasTab({ casoId, puedeBorrar = true, puedeEditar = true }) {
                   {t.case_stages?.nombre && (
                     <span style={{ display: 'block', fontSize: '11px', color: '#c9a84c', marginTop: '2px' }}>Etapa: {t.case_stages.nombre}</span>
                   )}
+                  {t.fecha_termino && textoTermino(t.fecha_termino) && (
+                    <span style={{ display: 'block', fontSize: '11px', fontWeight: 700, color: textoTermino(t.fecha_termino).color, marginTop: '2px' }}>
+                      Término: {textoTermino(t.fecha_termino).texto}
+                    </span>
+                  )}
                 </div>
+                {puedeEditar && (
+                  <input
+                    type="date"
+                    title="Término de la tarea"
+                    value={t.fecha_termino || ''}
+                    onChange={e => guardarTermino(t.id, e.target.value)}
+                    style={{ ...styles.input, width: '142px', padding: '4px 8px', fontSize: '12px' }}
+                  />
+                )}
                 {t.fecha_completado && <span style={{ fontSize: '12px', color: '#b2bec3' }}>{new Date(t.fecha_completado).toLocaleDateString('es-CO')}</span>}
                 {puedeBorrar && (
                   <button style={styles.btnTareaEliminar} onClick={() => eliminarTarea(t.id)} title="Eliminar tarea">

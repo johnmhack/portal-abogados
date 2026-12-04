@@ -3,6 +3,7 @@ import { supabase } from '../supabase'
 import { Plus, Trash2, FileText, Eye, Download, X } from 'lucide-react'
 import { formatearCOP, parseMonto } from '../lib/dinero'
 import { notificarHonorario } from '../components/NotificacionesCampana'
+import { esDocx, esDocAntiguo, htmlDeDocx } from '../lib/vistaWord'
 
 function hoyISO() {
   const d = new Date()
@@ -113,8 +114,8 @@ export default function HonorariosTab({ casoId, puedeEditar = true, puedeBorrar 
     cargar()
   }
 
-  const esPdfNombre = (nombre = '') => /\.pdf$/i.test(nombre)
-  const esImagenNombre = (nombre = '') => /\.(jpe?g|png|gif|webp)$/i.test(nombre)
+  const esPdfNombre = (nombre = '', tipo = '') => /\.pdf$/i.test(nombre) || tipo.includes('pdf')
+  const esImagenNombre = (nombre = '', tipo = '') => /\.(jpe?g|png|gif|webp)$/i.test(nombre) || tipo.startsWith('image/')
 
   const asegurarHonorario = async () => {
     if (honorario?.id) return honorario
@@ -167,9 +168,21 @@ export default function HonorariosTab({ casoId, puedeEditar = true, puedeBorrar 
       alert('No se pudo abrir el contrato: ' + (error?.message || 'archivo no encontrado'))
       return
     }
+    const nombre = honorario.contrato_nombre || 'Contrato de honorarios'
+    const tipo = data.type || ''
+    let html = null
+    if (esDocx(nombre, tipo)) {
+      try {
+        html = await htmlDeDocx(data)
+      } catch {
+        html = ''
+      }
+    }
     setVistaContrato({
       url: URL.createObjectURL(data),
-      nombre: honorario.contrato_nombre || 'Contrato de honorarios',
+      nombre,
+      tipo,
+      html,
     })
   }
 
@@ -489,12 +502,33 @@ export default function HonorariosTab({ casoId, puedeEditar = true, puedeBorrar 
               <h3 style={{ margin: 0, fontSize: '16px' }}>{vistaContrato.nombre}</h3>
               <button style={s.iconBtn} onClick={cerrarVistaContrato}><X size={18} /></button>
             </div>
-            {esImagenNombre(vistaContrato.nombre) ? (
+            {esImagenNombre(vistaContrato.nombre, vistaContrato.tipo) ? (
               <img src={vistaContrato.url} alt={vistaContrato.nombre} style={s.visorImg} />
-            ) : esPdfNombre(vistaContrato.nombre) ? (
+            ) : esPdfNombre(vistaContrato.nombre, vistaContrato.tipo) && !esDocx(vistaContrato.nombre, vistaContrato.tipo) ? (
               <iframe src={vistaContrato.url} title={vistaContrato.nombre} style={s.visorFrame} />
+            ) : vistaContrato.html ? (
+              <div className="vista-word" style={s.wordVista} dangerouslySetInnerHTML={{ __html: vistaContrato.html }} />
             ) : (
-              <p style={s.meta}>Este archivo no se puede previsualizar. Descárgalo para abrirlo.</p>
+              <div style={s.avisoWord}>
+                <FileText size={28} color="#c9a84c" />
+                <p style={s.avisoWordTitulo}>
+                  {esDocAntiguo(vistaContrato.nombre, vistaContrato.tipo)
+                    ? 'Este Word es un .doc antiguo'
+                    : 'Este archivo no se puede ver aquí'}
+                </p>
+                <p style={s.avisoWordTexto}>
+                  {esDocAntiguo(vistaContrato.nombre, vistaContrato.tipo)
+                    ? 'El portal muestra los .docx. Este es el formato viejo .doc: descárgalo para abrirlo.'
+                    : 'Descárgalo y ábrelo en tu computador.'}
+                </p>
+                <a
+                  href={vistaContrato.url}
+                  download={vistaContrato.nombre}
+                  style={{ ...s.btnMini, ...s.btnMiniPrimary, textDecoration: 'none' }}
+                >
+                  <Download size={14} /> Descargar
+                </a>
+              </div>
             )}
           </div>
         </div>
@@ -554,4 +588,16 @@ const s = {
   visorHead: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px' },
   visorImg: { width: '100%', maxHeight: '70vh', objectFit: 'contain', background: '#f8f9fa', borderRadius: '8px' },
   visorFrame: { width: '100%', height: '70vh', border: 'none', borderRadius: '8px', background: '#f8f9fa' },
+  wordVista: {
+    overflow: 'auto', maxHeight: '70vh', padding: '8px 18px 18px',
+    background: '#fff', border: '1px solid #eef0f3', borderRadius: '8px',
+    fontSize: '14px', lineHeight: 1.55, color: '#1a1a2e',
+  },
+  avisoWord: {
+    display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
+    gap: '8px', textAlign: 'center', padding: '36px 20px',
+    background: '#f8f5ec', borderRadius: '12px',
+  },
+  avisoWordTitulo: { margin: '8px 0 0', fontSize: '16px', fontWeight: 700, color: '#1a1a2e' },
+  avisoWordTexto: { margin: '0 0 8px', fontSize: '14px', color: '#636e72', lineHeight: 1.5, maxWidth: '360px' },
 }

@@ -186,6 +186,10 @@ const fetchCasosRecientes = async () => {
             <NotificacionesCampana
               userProfile={userProfile}
               onIrAudiencias={() => setActivePage('audiencias')}
+              onAbrirCaso={(id) => {
+                setCasoInicialId(id)
+                setActivePage('casos')
+              }}
             />
             <div>
               <p style={styles.userName}>{nombreUsuario}{userProfile?.apellido ? ` ${userProfile.apellido}` : ''}</p>
