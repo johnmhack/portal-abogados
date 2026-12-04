@@ -245,6 +245,10 @@ export default function NotificacionesCampana({ userProfile, onIrAudiencias, onI
                       setAbierto(false)
                       onIrHonorarios?.()
                     }
+                    if (n.tipo === 'termino' && n.link_id) {
+                      setAbierto(false)
+                      onAbrirCaso?.(n.link_id)
+                    }
                   }}
                 >
                   <p style={s.itemTitulo}>{n.titulo}</p>

@@ -168,6 +168,99 @@ function fila(etiqueta: string, valor: string) {
   return `<p style="margin:8px 0;font-size:14px;"><strong>${etiqueta}:</strong> ${valor}</p>`
 }
 
+function filaTermino(etiqueta: string, valor: string, ultima = false) {
+  const borde = ultima ? 'none' : '1px solid #eadcc0'
+  return `<tr>
+    <td style="padding:12px 16px 12px 0;width:180px;vertical-align:middle;border-bottom:${borde};font-size:11px;letter-spacing:0.06em;text-transform:uppercase;font-weight:700;color:#1a1a2e;white-space:nowrap;">${etiqueta}</td>
+    <td style="padding:12px 0;vertical-align:middle;border-bottom:${borde};font-size:14px;color:#2d3436;">${valor}</td>
+  </tr>`
+}
+
+function htmlAvisoTermino(opts: {
+  frase: string
+  fecha: string
+  intro: string
+  filas: string
+  cierre: string
+  logoSrc: string
+}) {
+  return `<!DOCTYPE html>
+<html lang="es">
+<body style="margin:0;padding:0;background:#eef0f4;font-family:Georgia,Times,'Times New Roman',serif;">
+  <table width="100%" cellpadding="0" cellspacing="0" style="background:#eef0f4;padding:28px 12px;">
+    <tr>
+      <td align="center">
+        <table width="600" cellpadding="0" cellspacing="0" style="background:#ffffff;border-radius:14px;overflow:hidden;max-width:600px;border:1px solid #e6e8ee;">
+          <tr>
+            <td style="background:#0c1630;padding:26px 32px 12px;">
+              <table cellpadding="0" cellspacing="0">
+                <tr>
+                  <td style="vertical-align:middle;padding-right:16px;">
+                    <img src="${opts.logoSrc}" width="78" alt="SAR Consultores Integrales" style="display:block;border:0;outline:none;height:auto;max-width:78px;"/>
+                  </td>
+                  <td style="vertical-align:middle;border-left:1px solid #c9a84c;padding-left:16px;">
+                    <p style="margin:0;color:#c9a84c;font-family:Arial,Helvetica,sans-serif;font-size:11px;letter-spacing:0.18em;text-transform:uppercase;font-weight:700;">SAR Consultores Integrales</p>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+          <tr>
+            <td style="background:#0c1630;padding:8px 32px 28px;">
+              <h1 style="margin:0;color:#ffffff;font-size:26px;line-height:1.3;font-weight:400;">Aviso de término</h1>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:28px 32px 8px;color:#2d3436;font-size:15px;line-height:1.65;font-family:Arial,Helvetica,sans-serif;">
+              <p style="margin:0 0 18px;">${opts.intro}</p>
+              <table width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 18px;">
+                <tr>
+                  <td align="center">
+                    <table cellpadding="0" cellspacing="0">
+                      <tr>
+                        <td style="background:#0c1630;border-radius:12px;padding:16px 36px;text-align:center;">
+                          <p style="margin:0;color:#c9a84c;font-family:Arial,Helvetica,sans-serif;font-size:11px;letter-spacing:0.16em;text-transform:uppercase;font-weight:700;">Plazo</p>
+                          <p style="margin:6px 0 0;color:#ffffff;font-size:28px;line-height:1.2;font-weight:400;">${escapeHtml(opts.frase)}</p>
+                          <p style="margin:6px 0 0;color:#d7deea;font-family:Arial,Helvetica,sans-serif;font-size:13px;">${escapeHtml(opts.fecha)}</p>
+                        </td>
+                      </tr>
+                    </table>
+                  </td>
+                </tr>
+              </table>
+              <table width="100%" cellpadding="0" cellspacing="0" style="background:#f8f5ec;border-radius:8px;">
+                <tr>
+                  <td style="padding:8px 20px 8px 18px;">
+                    <table width="100%" cellpadding="0" cellspacing="0">
+                      ${opts.filas}
+                    </table>
+                  </td>
+                </tr>
+              </table>
+              <p style="margin:18px 0 22px;">${opts.cierre}</p>
+              <table cellpadding="0" cellspacing="0">
+                <tr>
+                  <td style="border-left:3px solid #c9a84c;padding:2px 0 2px 14px;">
+                    <p style="margin:0;font-weight:700;color:#1a1a2e;font-style:italic;">Cordialmente,</p>
+                    <p style="margin:4px 0 0;color:#1a1a2e;font-style:italic;">Despacho Jurídico — SAR Consultores Integrales</p>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:18px 32px 28px;font-size:11px;color:#95a5a6;font-family:Arial,Helvetica,sans-serif;font-style:italic;">
+              Notificación automática del sistema de seguimiento de procesos. Este aviso es para la persona asignada al caso y para la administración.
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`
+}
+
 function hoyBogota() {
   return new Intl.DateTimeFormat('en-CA', {
     timeZone: 'America/Bogota',
@@ -293,16 +386,17 @@ async function revisarTerminos(
     agregarCorreo(correos, item.abogadoId ? correoPorAbogado.get(item.abogadoId) : null)
     const proceso = item.radicado ? `${item.casoTitulo} / ${item.radicado}` : item.casoTitulo
     const cuando = fechaLegible(item.fecha)
+    const frase = ultimo ? 'Queda 1 día' : `Quedan ${dias} días`
     const tituloAviso = ultimo
-      ? 'Término: falta 1 día'
-      : `Término: faltan ${dias} días`
+      ? 'Término: queda 1 día'
+      : `Término: quedan ${dias} días`
     const intro = ultimo
-      ? `Falta 1 día para el término de esta ${item.clase.toLowerCase()}. Este es el último aviso.`
-      : `Faltan ${dias} días para el término de esta ${item.clase.toLowerCase()}.`
+      ? `Queda 1 día para el término de esta ${item.clase.toLowerCase()}. Este es el último aviso.`
+      : `Quedan ${dias} días para el término de esta ${item.clase.toLowerCase()}.`
     const filasHtml = [
-      fila('Proceso', escapeHtml(proceso)),
-      fila(item.clase, escapeHtml(item.titulo)),
-      fila('Término', escapeHtml(cuando)),
+      filaTermino('Proceso', escapeHtml(proceso)),
+      filaTermino(item.clase, escapeHtml(item.titulo)),
+      filaTermino('Fecha del término', escapeHtml(cuando), true),
     ].join('')
 
     const attachments: Record<string, string>[] = []
@@ -314,7 +408,6 @@ async function revisarTerminos(
         content_type: 'image/png',
       })
     }
-
     const res = await fetch('https://api.resend.com/emails', {
       method: 'POST',
       headers: {
@@ -325,12 +418,15 @@ async function revisarTerminos(
         from,
         to: correos,
         subject: `${tituloAviso} — ${item.titulo} — ${item.casoTitulo}`,
-        html: htmlAviso({
-          tituloAviso,
+        html: htmlAvisoTermino({
+          frase,
+          fecha: cuando,
           intro,
           filas: filasHtml,
           logoSrc,
-          cierre: 'Aviso para la persona asignada al caso y para la administración. El último aviso sale un día antes. Después de ese no se envía otro.',
+          cierre: ultimo
+            ? 'Este es el último aviso. No se envía otro el día del vencimiento.'
+            : 'El último aviso llega un día antes del vencimiento.',
         }),
         attachments: attachments.length ? attachments : undefined,
       }),

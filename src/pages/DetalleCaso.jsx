@@ -885,22 +885,22 @@ function EtapasTab({ casoId, puedeBorrar = true, puedeEditar = true }) {
     fetchTodo()
   }
 
-  const guardarTerminoTarea = async (id, fecha) => {
+  const guardarTerminoTarea = async (tarea, fecha) => {
     const { error } = await supabase.from('tasks').update({
       fecha_termino: fecha || null,
       aviso_3d_para: null,
       aviso_vence_para: null,
-    }).eq('id', id)
+    }).eq('id', tarea.id)
     if (error) alert('No se pudo guardar el término: ' + error.message)
     else fetchTodo()
   }
 
-  const guardarTerminoEtapa = async (id, fecha) => {
+  const guardarTerminoEtapa = async (etapa, fecha) => {
     const { error } = await supabase.from('case_stages').update({
       fecha_termino: fecha || null,
       aviso_3d_para: null,
       aviso_vence_para: null,
-    }).eq('id', id)
+    }).eq('id', etapa.id)
     if (error) alert('No se pudo guardar el término: ' + error.message)
     else fetchTodo()
   }
@@ -1093,10 +1093,10 @@ function EtapasTab({ casoId, puedeBorrar = true, puedeEditar = true }) {
                       style={styles.input}
                       value={etapa.fecha_termino || ''}
                       disabled={!puedeEditar}
-                      onChange={e => guardarTerminoEtapa(etapa.id, e.target.value)}
+                      onChange={e => guardarTerminoEtapa(etapa, e.target.value)}
                     />
                     <p style={{ margin: '-4px 0 8px', fontSize: '11px', color: '#8a94a6' }}>
-                      El correo sale cuando faltan 3 días y, por última vez, un día antes. Va a la persona asignada al caso y a administración. Después de ese aviso no se envía otro. Se apaga al completar la etapa.
+                      Al guardar la fecha avisa cuántos días quedan y adjunta el PDF solo en ese primer correo. Los avisos de 3 días y de un día antes llegan sin el archivo.
                     </p>
 
                     <label style={styles.etapaLabel}>Notas</label>
@@ -1185,7 +1185,7 @@ function EtapasTab({ casoId, puedeBorrar = true, puedeEditar = true }) {
                                 type="date"
                                 title="Término de la tarea"
                                 value={t.fecha_termino || ''}
-                                onChange={e => guardarTerminoTarea(t.id, e.target.value)}
+                                onChange={e => guardarTerminoTarea(t, e.target.value)}
                                 style={{ ...styles.input, width: '142px', padding: '4px 8px', fontSize: '12px' }}
                               />
                             )}
@@ -1455,12 +1455,12 @@ function TareasTab({ casoId, puedeBorrar = true, puedeEditar = true }) {
     fetchTareas()
   }
 
-  const guardarTermino = async (id, fecha) => {
+  const guardarTermino = async (tarea, fecha) => {
     const { error } = await supabase.from('tasks').update({
       fecha_termino: fecha || null,
       aviso_3d_para: null,
       aviso_vence_para: null,
-    }).eq('id', id)
+    }).eq('id', tarea.id)
     if (error) alert('No se pudo guardar el término: ' + error.message)
     else fetchTareas()
   }
@@ -1561,7 +1561,7 @@ function TareasTab({ casoId, puedeBorrar = true, puedeEditar = true }) {
                     type="date"
                     title="Término de la tarea"
                     value={t.fecha_termino || ''}
-                    onChange={e => guardarTermino(t.id, e.target.value)}
+                    onChange={e => guardarTermino(t, e.target.value)}
                     style={{ ...styles.input, width: '142px', padding: '4px 8px', fontSize: '12px' }}
                   />
                 )}

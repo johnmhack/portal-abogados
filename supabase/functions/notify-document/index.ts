@@ -1,6 +1,7 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { LOGO_SAR_PNG_BASE64 } from './logoSar.ts'
 import { CORREOS_AVISO_AUDIENCIA, agregarCorreo, correoRegistradoDelCliente } from '../_shared/correosAviso.ts'
+import { adjuntarPdfsTermino, textoAdjuntosTermino } from '../_shared/pdfsTermino.ts'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -727,6 +728,287 @@ async function enviarCorreoAudiencia(opts: {
   return { sent_to: correos, cancelada }
 }
 
+function hoyBogotaTermino() {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Bogota',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date())
+}
+
+function diasHastaTermino(fecha: string, hoy: string) {
+  const [y, m, d] = fecha.slice(0, 10).split('-').map(Number)
+  const [hy, hm, hd] = hoy.split('-').map(Number)
+  return Math.round((Date.UTC(y, m - 1, d) - Date.UTC(hy, hm - 1, hd)) / 86400000)
+}
+
+function fechaTerminoLegible(fecha: string) {
+  const [y, m, d] = fecha.slice(0, 10).split('-').map(Number)
+  const texto = new Intl.DateTimeFormat('es-CO', {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+    timeZone: 'America/Bogota',
+  }).format(new Date(Date.UTC(y, m - 1, d, 17)))
+  return texto.charAt(0).toUpperCase() + texto.slice(1)
+}
+
+function htmlAvisoTermino(opts: {
+  frase: string
+  fecha: string
+  intro: string
+  filas: string
+  cierre: string
+  logoSrc: string
+}) {
+  return `<!DOCTYPE html>
+<html lang="es">
+<body style="margin:0;padding:0;background:#eef0f4;font-family:Georgia,Times,'Times New Roman',serif;">
+  <table width="100%" cellpadding="0" cellspacing="0" style="background:#eef0f4;padding:28px 12px;">
+    <tr>
+      <td align="center">
+        <table width="600" cellpadding="0" cellspacing="0" style="background:#ffffff;border-radius:14px;overflow:hidden;max-width:600px;border:1px solid #e6e8ee;">
+          <tr>
+            <td style="background:#0c1630;padding:26px 32px 12px;">
+              <table cellpadding="0" cellspacing="0">
+                <tr>
+                  <td style="vertical-align:middle;padding-right:16px;">
+                    <img src="${opts.logoSrc}" width="78" alt="SAR Consultores Integrales" style="display:block;border:0;outline:none;height:auto;max-width:78px;"/>
+                  </td>
+                  <td style="vertical-align:middle;border-left:1px solid #c9a84c;padding-left:16px;">
+                    <p style="margin:0;color:#c9a84c;font-family:Arial,Helvetica,sans-serif;font-size:11px;letter-spacing:0.18em;text-transform:uppercase;font-weight:700;">SAR Consultores Integrales</p>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+          <tr>
+            <td style="background:#0c1630;padding:8px 32px 28px;">
+              <h1 style="margin:0;color:#ffffff;font-size:26px;line-height:1.3;font-weight:400;">Aviso de término</h1>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:28px 32px 8px;color:#2d3436;font-size:15px;line-height:1.65;font-family:Arial,Helvetica,sans-serif;">
+              <p style="margin:0 0 18px;">${opts.intro}</p>
+              <table width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 18px;">
+                <tr>
+                  <td align="center">
+                    <table cellpadding="0" cellspacing="0">
+                      <tr>
+                        <td style="background:#0c1630;border-radius:12px;padding:16px 36px;text-align:center;">
+                          <p style="margin:0;color:#c9a84c;font-family:Arial,Helvetica,sans-serif;font-size:11px;letter-spacing:0.16em;text-transform:uppercase;font-weight:700;">Plazo</p>
+                          <p style="margin:6px 0 0;color:#ffffff;font-size:28px;line-height:1.2;font-weight:400;">${escapeHtml(opts.frase)}</p>
+                          <p style="margin:6px 0 0;color:#d7deea;font-family:Arial,Helvetica,sans-serif;font-size:13px;">${escapeHtml(opts.fecha)}</p>
+                        </td>
+                      </tr>
+                    </table>
+                  </td>
+                </tr>
+              </table>
+              <table width="100%" cellpadding="0" cellspacing="0" style="background:#f8f5ec;border-radius:8px;">
+                <tr>
+                  <td style="padding:8px 20px 8px 18px;">
+                    <table width="100%" cellpadding="0" cellspacing="0">
+                      ${opts.filas}
+                    </table>
+                  </td>
+                </tr>
+              </table>
+              <p style="margin:18px 0 22px;">${opts.cierre}</p>
+              <table cellpadding="0" cellspacing="0">
+                <tr>
+                  <td style="border-left:3px solid #c9a84c;padding:2px 0 2px 14px;">
+                    <p style="margin:0;font-weight:700;color:#1a1a2e;font-style:italic;">Cordialmente,</p>
+                    <p style="margin:4px 0 0;color:#1a1a2e;font-style:italic;">Despacho Jurídico — SAR Consultores Integrales</p>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:18px 32px 28px;font-size:11px;color:#95a5a6;font-family:Arial,Helvetica,sans-serif;font-style:italic;">
+              Notificación automática del sistema de seguimiento de procesos. Este aviso es para la persona asignada al caso y para la administración.
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`
+}
+
+async function enviarAvisoTerminoRegistrado(
+  admin: ReturnType<typeof createClient>,
+  body: Record<string, unknown>,
+) {
+  const caseId = typeof body.case_id === 'string' ? body.case_id : ''
+  const fecha = typeof body.fecha === 'string' ? body.fecha.slice(0, 10) : ''
+  const titulo = typeof body.titulo === 'string' && body.titulo.trim()
+    ? body.titulo.trim().slice(0, 180)
+    : 'Término'
+  const clase = body.clase === 'Etapa' ? 'Etapa' : 'Tarea'
+  if (!caseId || !/^\d{4}-\d{2}-\d{2}$/.test(fecha)) {
+    throw new Error('Falta el caso o la fecha del término')
+  }
+
+  const dias = diasHastaTermino(fecha, hoyBogotaTermino())
+  if (dias < 0) return { sent_to: null, omitido: true, dias }
+
+  const { data: caso, error: casoError } = await admin
+    .from('cases')
+    .select('titulo, numero_radicado, abogado_id')
+    .eq('id', caseId)
+    .maybeSingle()
+  if (casoError) throw new Error('Error al leer el caso: ' + casoError.message)
+  if (!caso) throw new Error('No se encontró el caso')
+
+  const correos = [...CORREOS_AVISO_AUDIENCIA]
+  if (caso.abogado_id) {
+    const { data: asignado } = await admin
+      .from('users')
+      .select('email')
+      .eq('id', caso.abogado_id)
+      .maybeSingle()
+    agregarCorreo(correos, asignado?.email)
+  }
+
+  const apiKey = Deno.env.get('RESEND_API_KEY')
+  if (!apiKey) throw new Error('Falta RESEND_API_KEY en los secretos de Supabase')
+  const from = Deno.env.get('RESEND_FROM') || 'SAR Consultores Integrales <onboarding@resend.dev>'
+  const logo = logoPngBase64()
+  const logoSrc = logo
+    ? 'cid:logo-sar'
+    : (Deno.env.get('EMAIL_LOGO_URL') || 'https://portal-abogadossar.vercel.app/logo-sar.png')
+  const frase = dias === 0 ? 'Vence hoy' : dias === 1 ? 'Queda 1 día' : `Quedan ${dias} días`
+  const fechaLegible = fechaTerminoLegible(fecha)
+  const cierreBase = dias <= 0
+    ? 'El término vence hoy. No hay más avisos.'
+    : dias === 1
+      ? 'Este es el último aviso. No se envía otro el día del vencimiento.'
+      : dias <= 3
+        ? 'El último aviso llega un día antes del vencimiento.'
+        : 'Después llega un aviso cuando falten 3 días y el último, un día antes.'
+
+  const registroId = typeof body.registro_id === 'string' ? body.registro_id : ''
+  const tabla = body.tabla === 'case_stages' ? 'case_stages' : body.tabla === 'tasks' ? 'tasks' : ''
+  const { adjuntos: pdfs, omitidos } = await adjuntarPdfsTermino(admin, tabla, registroId)
+  const notaPdf = textoAdjuntosTermino(
+    pdfs.length,
+    omitidos.map((nombre) => escapeHtml(nombre)),
+  )
+  const cierre = notaPdf ? `${cierreBase} ${notaPdf}` : cierreBase
+
+  let reclamo: Record<string, string> | null = null
+  if (registroId && tabla && body.sin_campana !== true) {
+    const { data: marcaActual } = await admin
+      .from(tabla)
+      .select('aviso_alta_para, aviso_pdf_para, fecha_termino')
+      .eq('id', registroId)
+      .maybeSingle()
+    const fechaGuardada = marcaActual?.fecha_termino
+      ? String(marcaActual.fecha_termino).slice(0, 10)
+      : ''
+    if (marcaActual && fechaGuardada === fecha) {
+      const alta = marcaActual.aviso_alta_para
+        ? String(marcaActual.aviso_alta_para).slice(0, 10)
+        : ''
+      if (alta === fecha) return { sent_to: null, omitido: true, dias }
+      const marca: Record<string, string> = { aviso_alta_para: fecha }
+      if (pdfs.length) marca.aviso_pdf_para = fecha
+      const { data: tomado } = await admin
+        .from(tabla)
+        .update(marca)
+        .eq('id', registroId)
+        .eq('fecha_termino', fecha)
+        .or(`aviso_alta_para.is.null,aviso_alta_para.neq.${fecha}`)
+        .select('id')
+      if (!tomado?.length) return { sent_to: null, omitido: true, dias }
+      reclamo = marca
+    }
+  }
+
+  const { data: desk } = await admin
+    .from('users')
+    .select('id')
+    .in('rol', ['admin', 'superadmin', 'asistente'])
+  const destinatarios = new Set((desk || []).map((u: { id: string }) => u.id))
+  if (caso.abogado_id) destinatarios.add(caso.abogado_id)
+  if (destinatarios.size && body.sin_campana !== true) {
+    await admin.from('notifications').insert([...destinatarios].map((user_id) => ({
+      user_id,
+      titulo: frase,
+      mensaje: `${clase}: ${titulo} — ${caso.titulo || 'Caso'}`,
+      tipo: 'termino',
+      link_tipo: 'caso',
+      link_id: caseId,
+      leida: false,
+    })))
+  }
+  const proceso = caso.numero_radicado
+    ? `${caso.titulo || 'Caso'} / ${caso.numero_radicado}`
+    : (caso.titulo || 'Caso')
+  const filas = [
+    filaDetalle('Proceso', escapeHtml(proceso)),
+    filaDetalle(clase, escapeHtml(titulo)),
+    filaDetalle('Fecha del término', escapeHtml(fechaLegible), true),
+  ].join('')
+  const attachments: Record<string, string>[] = []
+  if (logo) {
+    attachments.push({
+      filename: 'logo-sar.png',
+      content: logo,
+      content_id: 'logo-sar',
+      content_type: 'image/png',
+    })
+  }
+  for (const pdf of pdfs) attachments.push(pdf)
+  const html = htmlAvisoTermino({
+    frase,
+    fecha: fechaLegible,
+    intro: `Se registró el término de esta ${clase.toLowerCase()} en el seguimiento del proceso.`,
+    filas,
+    cierre,
+    logoSrc,
+  })
+
+  const res = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      from,
+      to: correos,
+      subject: `${frase} — ${titulo}`,
+      html,
+      attachments: attachments.length ? attachments : undefined,
+    }),
+  })
+
+  if (!res.ok) {
+    if (reclamo && registroId && tabla) {
+      const revertir: Record<string, null> = {}
+      if (reclamo.aviso_alta_para) revertir.aviso_alta_para = null
+      if (reclamo.aviso_pdf_para) revertir.aviso_pdf_para = null
+      await admin.from(tabla).update(revertir).eq('id', registroId).eq('fecha_termino', fecha)
+    }
+    throw new Error('Resend no pudo enviar el correo: ' + await res.text())
+  }
+
+  if (registroId && tabla && dias >= 1 && dias <= 3) {
+    const marca = dias === 1
+      ? { aviso_vence_para: fecha, aviso_3d_para: fecha }
+      : { aviso_3d_para: fecha }
+    await admin.from(tabla).update(marca).eq('id', registroId).eq('fecha_termino', fecha)
+  }
+
+  return { sent_to: correos.join(', '), dias, pdfs: pdfs.length }
+}
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders })
@@ -741,12 +1023,26 @@ Deno.serve(async (req) => {
     const supabaseUser = createClient(supabaseUrl, anonKey, {
       global: { headers: { Authorization: authHeader } },
     })
-    const { data: authData, error: authError } = await supabaseUser.auth.getUser()
-    if (authError || !authData?.user) {
-      throw new Error('No autorizado')
-    }
 
     if (!serviceKey) throw new Error('Falta SUPABASE_SERVICE_ROLE_KEY')
+
+    let body: Record<string, unknown> = {}
+    try {
+      const raw = await req.json()
+      body = typeof raw === 'string' ? JSON.parse(raw) : (raw || {})
+    } catch {
+      throw new Error('No se pudo leer el cuerpo de la petición')
+    }
+
+    const token = authHeader.replace(/^Bearer\s+/i, '').trim()
+    const parteToken = token.split('.')[1] || ''
+    let rolToken = ''
+    try {
+      const jsonToken = JSON.parse(atob(parteToken.replace(/-/g, '+').replace(/_/g, '/')))
+      rolToken = typeof jsonToken.role === 'string' ? jsonToken.role : ''
+    } catch {
+      rolToken = ''
+    }
 
     const admin = createClient(supabaseUrl, serviceKey, {
       auth: { persistSession: false, autoRefreshToken: false },
@@ -777,6 +1073,18 @@ Deno.serve(async (req) => {
       return ultimo
     }
 
+    if (body.aviso_termino === true && rolToken === 'service_role') {
+      const resultado = await enviarAvisoTerminoRegistrado(admin, body)
+      return new Response(JSON.stringify({ success: true, ...resultado }), {
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      })
+    }
+
+    const { data: authData, error: authError } = await supabaseUser.auth.getUser()
+    if (authError || !authData?.user) {
+      throw new Error('No autorizado')
+    }
+
     const { data: perfilAdmin } = await admin
       .from('users')
       .select('id, rol')
@@ -797,14 +1105,6 @@ Deno.serve(async (req) => {
       throw new Error('No tiene permiso para notificar documentos')
     }
 
-    let body: Record<string, unknown> = {}
-    try {
-      const raw = await req.json()
-      body = typeof raw === 'string' ? JSON.parse(raw) : (raw || {})
-    } catch {
-      throw new Error('No se pudo leer el cuerpo de la petición')
-    }
-
     const audienciaId = typeof body.audiencia_id === 'string' ? body.audiencia_id.trim() : ''
     if (audienciaId) {
       const resultado = await enviarCorreoAudiencia({
@@ -815,6 +1115,13 @@ Deno.serve(async (req) => {
         cancelar: body.cancelar === true,
         esEdicion: body.es_edicion === true,
       })
+      return new Response(JSON.stringify({ success: true, ...resultado }), {
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      })
+    }
+
+    if (body.aviso_termino === true) {
+      const resultado = await enviarAvisoTerminoRegistrado(admin, body)
       return new Response(JSON.stringify({ success: true, ...resultado }), {
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       })
