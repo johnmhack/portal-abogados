@@ -342,7 +342,6 @@ function diasHastaFecha(fecha, hoy) {
 }
 
 function textoDiasTermino(dias) {
-  if (dias < 0) return dias === -1 ? 'Venció ayer' : `Venció hace ${-dias} días`
   if (dias === 0) return 'Vence hoy'
   if (dias === 1) return 'Vence mañana'
   return `Vence en ${dias} días`
@@ -352,9 +351,12 @@ async function cargarTerminos(userProfile) {
   if (!userProfile?.id || userProfile.rol === 'cliente') return []
 
   const hoy = new Date()
+  const desde = new Date(hoy)
+  desde.setDate(desde.getDate() + 1)
   const hasta = new Date(hoy)
   hasta.setDate(hasta.getDate() + 5)
   const hoyIso = isoLocal(hoy)
+  const desdeIso = isoLocal(desde)
   const hastaIso = isoLocal(hasta)
 
   const [tareasRes, etapasRes] = await Promise.all([
@@ -363,6 +365,7 @@ async function cargarTerminos(userProfile) {
       .select('id, titulo, fecha_termino, case_id, cases!inner(titulo, abogado_id)')
       .eq('completado', false)
       .not('fecha_termino', 'is', null)
+      .gte('fecha_termino', desdeIso)
       .lte('fecha_termino', hastaIso)
       .order('fecha_termino', { ascending: true })
       .limit(20),
@@ -370,6 +373,7 @@ async function cargarTerminos(userProfile) {
       .from('case_stages')
       .select('id, nombre, fecha_termino, estado, case_id, cases!inner(titulo, abogado_id)')
       .not('fecha_termino', 'is', null)
+      .gte('fecha_termino', desdeIso)
       .lte('fecha_termino', hastaIso)
       .order('fecha_termino', { ascending: true })
       .limit(20),
@@ -385,14 +389,14 @@ async function cargarTerminos(userProfile) {
     return true
   }
 
-  const tareas = (tareasRes.data || []).filter(entra).map(t => {
+  const tareas = (tareasRes.data || []).filter(entra).filter(t => diasHastaFecha(t.fecha_termino, hoyIso) >= 1).map(t => {
     const caso = Array.isArray(t.cases) ? t.cases[0] : t.cases
     const dias = diasHastaFecha(t.fecha_termino, hoyIso)
     return {
       id: t.id,
       origen: 'tarea',
       case_id: t.case_id,
-      titulo: dias < 0 ? 'Término vencido' : dias === 0 ? 'Término vence hoy' : 'Término próximo',
+      titulo: dias === 1 ? 'Término mañana' : 'Término próximo',
       mensaje: `${t.titulo} · ${caso?.titulo || 'Caso'} · ${textoDiasTermino(dias)}`,
       dias,
     }
@@ -401,6 +405,7 @@ async function cargarTerminos(userProfile) {
   const etapas = (etapasRes.data || [])
     .filter(e => !['completado', 'omitido'].includes(e.estado))
     .filter(entra)
+    .filter(e => diasHastaFecha(e.fecha_termino, hoyIso) >= 1)
     .map(e => {
       const caso = Array.isArray(e.cases) ? e.cases[0] : e.cases
       const dias = diasHastaFecha(e.fecha_termino, hoyIso)
@@ -408,7 +413,7 @@ async function cargarTerminos(userProfile) {
         id: e.id,
         origen: 'etapa',
         case_id: e.case_id,
-        titulo: dias < 0 ? 'Término vencido' : dias === 0 ? 'Término vence hoy' : 'Término próximo',
+        titulo: dias === 1 ? 'Término mañana' : 'Término próximo',
         mensaje: `${e.nombre} · ${caso?.titulo || 'Caso'} · ${textoDiasTermino(dias)}`,
         dias,
       }

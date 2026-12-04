@@ -1096,7 +1096,7 @@ function EtapasTab({ casoId, puedeBorrar = true, puedeEditar = true }) {
                       onChange={e => guardarTerminoEtapa(etapa.id, e.target.value)}
                     />
                     <p style={{ margin: '-4px 0 8px', fontSize: '11px', color: '#8a94a6' }}>
-                      Avisa en la campana y por correo al abogado del caso y a administración cuando falten 3 días, el día que vence y si se pasa. Se apaga al completar la etapa.
+                      El correo sale cuando faltan 3 días y, por última vez, un día antes. Va a la persona asignada al caso y a administración. Después de ese aviso no se envía otro. Se apaga al completar la etapa.
                     </p>
 
                     <label style={styles.etapaLabel}>Notas</label>

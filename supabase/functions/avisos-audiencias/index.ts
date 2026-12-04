@@ -200,6 +200,7 @@ async function revisarTerminos(
 ) {
   const hoy = hoyBogota()
   const [hy, hm, hd] = hoy.split('-').map(Number)
+  const manana = new Date(Date.UTC(hy, hm - 1, hd + 1)).toISOString().slice(0, 10)
   const hasta = new Date(Date.UTC(hy, hm - 1, hd + 3)).toISOString().slice(0, 10)
   const enviados: { id: string; tipo: string; titulo: string }[] = []
   const errores: { id: string; error: string }[] = []
@@ -210,11 +211,13 @@ async function revisarTerminos(
       .select('id, titulo, fecha_termino, aviso_3d_para, aviso_vence_para, case_id, cases(titulo, numero_radicado, abogado_id)')
       .eq('completado', false)
       .not('fecha_termino', 'is', null)
+      .gte('fecha_termino', manana)
       .lte('fecha_termino', hasta),
     admin
       .from('case_stages')
       .select('id, nombre, fecha_termino, aviso_3d_para, aviso_vence_para, estado, case_id, cases(titulo, numero_radicado, abogado_id)')
       .not('fecha_termino', 'is', null)
+      .gte('fecha_termino', manana)
       .lte('fecha_termino', hasta),
   ])
   if (tareasRes.error) throw new Error('Error al leer términos de tareas: ' + tareasRes.error.message)
@@ -281,24 +284,21 @@ async function revisarTerminos(
 
   for (const item of pendientes) {
     const dias = diasHasta(item.fecha, hoy)
-    const venceHoyOPaso = dias <= 0
-    if (venceHoyOPaso && item.avisoVence === item.fecha) continue
-    if (!venceHoyOPaso && item.aviso3 === item.fecha) continue
+    if (dias < 1 || dias > 3) continue
+    const ultimo = dias === 1
+    if (ultimo && item.avisoVence === item.fecha) continue
+    if (!ultimo && item.aviso3 === item.fecha) continue
 
     const correos = [...CORREOS_AVISO_AUDIENCIA]
     agregarCorreo(correos, item.abogadoId ? correoPorAbogado.get(item.abogadoId) : null)
     const proceso = item.radicado ? `${item.casoTitulo} / ${item.radicado}` : item.casoTitulo
     const cuando = fechaLegible(item.fecha)
-    const tituloAviso = dias < 0
-      ? 'Término vencido'
-      : dias === 0
-        ? 'Término vence hoy'
-        : `Término: faltan ${dias} día${dias === 1 ? '' : 's'}`
-    const intro = dias < 0
-      ? `El término de esta ${item.clase.toLowerCase()} ya se cumplió y sigue pendiente.`
-      : dias === 0
-        ? `El término de esta ${item.clase.toLowerCase()} vence hoy.`
-        : `Faltan ${dias} día${dias === 1 ? '' : 's'} para el término de esta ${item.clase.toLowerCase()}.`
+    const tituloAviso = ultimo
+      ? 'Término: falta 1 día'
+      : `Término: faltan ${dias} días`
+    const intro = ultimo
+      ? `Falta 1 día para el término de esta ${item.clase.toLowerCase()}. Este es el último aviso.`
+      : `Faltan ${dias} días para el término de esta ${item.clase.toLowerCase()}.`
     const filasHtml = [
       fila('Proceso', escapeHtml(proceso)),
       fila(item.clase, escapeHtml(item.titulo)),
@@ -330,7 +330,7 @@ async function revisarTerminos(
           intro,
           filas: filasHtml,
           logoSrc,
-          cierre: 'Aviso para el abogado del caso y para la administración del despacho. Completar la etapa o la tarea detiene los siguientes avisos.',
+          cierre: 'Aviso para la persona asignada al caso y para la administración. El último aviso sale un día antes. Después de ese no se envía otro.',
         }),
         attachments: attachments.length ? attachments : undefined,
       }),
@@ -341,14 +341,14 @@ async function revisarTerminos(
       continue
     }
 
-    const marca = venceHoyOPaso
+    const marca = ultimo
       ? { aviso_vence_para: item.fecha, aviso_3d_para: item.fecha }
       : { aviso_3d_para: item.fecha }
     const { error: marcaError } = await admin.from(item.tabla).update(marca).eq('id', item.id)
     if (marcaError) {
       errores.push({ id: item.id, error: 'Correo enviado, no se pudo marcar: ' + marcaError.message })
     }
-    enviados.push({ id: item.id, tipo: venceHoyOPaso ? 'vence' : '3d', titulo: item.titulo })
+    enviados.push({ id: item.id, tipo: ultimo ? '24h' : '3d', titulo: item.titulo })
   }
 
   return { enviados, errores }
