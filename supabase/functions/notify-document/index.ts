@@ -1,6 +1,6 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { LOGO_SAR_PNG_BASE64 } from './logoSar.ts'
-import { CORREOS_AVISO_AUDIENCIA, correoRegistradoDelCliente } from '../_shared/correosAviso.ts'
+import { CORREOS_AVISO_AUDIENCIA, agregarCorreo, correoRegistradoDelCliente } from '../_shared/correosAviso.ts'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -546,6 +546,14 @@ async function enviarCorreoAudiencia(opts: {
   }
 
   const correos = [...CORREOS_AVISO_AUDIENCIA]
+  if (caso.abogado_id) {
+    const { data: abogado } = await opts.admin
+      .from('users')
+      .select('email')
+      .eq('id', caso.abogado_id)
+      .maybeSingle()
+    agregarCorreo(correos, abogado?.email)
+  }
 
   const cancelada = opts.cancelar || aud.estado === 'cancelada'
   const clienteRel = Array.isArray(caso.clients) ? caso.clients[0] : caso.clients

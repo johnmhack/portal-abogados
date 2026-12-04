@@ -1,6 +1,6 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { LOGO_SAR_PNG_BASE64 } from '../notify-document/logoSar.ts'
-import { CORREOS_AVISO_AUDIENCIA, correoRegistradoDelCliente } from '../_shared/correosAviso.ts'
+import { CORREOS_AVISO_AUDIENCIA, agregarCorreo, correoRegistradoDelCliente } from '../_shared/correosAviso.ts'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -190,7 +190,7 @@ Deno.serve(async (req) => {
     const limite = new Date(ahora.getTime() + MS_3D)
     const { data: filas, error } = await admin
       .from('audiencias')
-      .select('id, case_id, titulo, descripcion, fecha_hora, lugar, juzgado, tipo, estado, notas, aviso_3d_para, aviso_24h_para, cases(titulo, numero_radicado, clients(nombre, apellido, correo))')
+      .select('id, case_id, titulo, descripcion, fecha_hora, lugar, juzgado, tipo, estado, notas, aviso_3d_para, aviso_24h_para, cases(titulo, numero_radicado, abogado_id, clients(nombre, apellido, correo))')
       .gt('fecha_hora', ahora.toISOString())
       .lte('fecha_hora', limite.toISOString())
       .in('estado', ['programada', 'aplazada'])
@@ -205,7 +205,20 @@ Deno.serve(async (req) => {
     const logoSrc = logo
       ? 'cid:logo-sar'
       : (Deno.env.get('EMAIL_LOGO_URL') || 'https://portal-abogadossar.vercel.app/logo-sar.png')
-    const correos = [...CORREOS_AVISO_AUDIENCIA]
+    const idsAbogado = [...new Set((filas || []).map((aud) => {
+      const caso = Array.isArray(aud.cases) ? aud.cases[0] : aud.cases
+      return caso?.abogado_id || null
+    }).filter((id): id is string => !!id))]
+    const correoPorAbogado = new Map<string, string>()
+    if (idsAbogado.length) {
+      const { data: abogados } = await admin
+        .from('users')
+        .select('id, email')
+        .in('id', idsAbogado)
+      for (const abogado of abogados || []) {
+        if (abogado?.id && abogado.email) correoPorAbogado.set(abogado.id, abogado.email)
+      }
+    }
 
     const enviados: { id: string; tipo: string; titulo: string }[] = []
     const errores: { id: string; error: string }[] = []
@@ -223,6 +236,8 @@ Deno.serve(async (req) => {
       if (!dentro24 && ya3) continue
 
       const caso = Array.isArray(aud.cases) ? aud.cases[0] : aud.cases
+      const correos = [...CORREOS_AVISO_AUDIENCIA]
+      agregarCorreo(correos, caso?.abogado_id ? correoPorAbogado.get(caso.abogado_id) : null)
       const clienteRel = Array.isArray(caso?.clients) ? caso.clients[0] : caso?.clients
       const cliente = `${clienteRel?.nombre || ''} ${clienteRel?.apellido || ''}`.trim()
       const tituloCaso = caso?.titulo || 'Caso'
