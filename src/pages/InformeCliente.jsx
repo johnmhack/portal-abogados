@@ -184,6 +184,10 @@ export default function InformeCliente({ casoId, onClose }) {
   const [enviandoPdf, setEnviandoPdf] = useState(false)
   const [destino, setDestino] = useState('cliente')
   const [logoSrc, setLogoSrc] = useState('/logo-sar.png')
+  const [docsCaso, setDocsCaso] = useState([])
+  const [incluirEtapa, setIncluirEtapa] = useState(false)
+  const [etapaEnvioId, setEtapaEnvioId] = useState('')
+  const [docsMarcados, setDocsMarcados] = useState({})
 
   const fetchDatos = async () => {
     setLoading(true)
@@ -207,7 +211,7 @@ export default function InformeCliente({ casoId, onClose }) {
       casoData = full.data
     }
 
-    const [{ data: etapasData }, { data: tareasData }, { data: eventosData }, { data: auds }] = await Promise.all([
+    const [{ data: etapasData }, { data: tareasData }, { data: eventosData }, { data: auds }, { data: docsData }] = await Promise.all([
       (async () => {
         const conPlantilla = await supabase
           .from('case_stages')
@@ -237,6 +241,11 @@ export default function InformeCliente({ casoId, onClose }) {
         .eq('case_id', casoId)
         .neq('estado', 'cancelada')
         .order('fecha_hora', { ascending: true }),
+      supabase
+        .from('documents')
+        .select('id, nombre, stage_id, task_id')
+        .eq('case_id', casoId)
+        .order('creado_en', { ascending: true }),
     ])
 
     const etapasLista = etapasData || []
@@ -254,6 +263,7 @@ export default function InformeCliente({ casoId, onClose }) {
     setActuaciones(eventosLista)
     setAudienciasHechas(hechas)
     setProximaAudiencia(audiencia)
+    setDocsCaso(docsData || [])
     setOpciones({
       descripcion: !!(casoData?.descripcion || '').trim(),
       situacion: true,
@@ -493,10 +503,35 @@ export default function InformeCliente({ casoId, onClose }) {
       alert('Este proceso no tiene un abogado asignado.')
       return
     }
+    let stageId = null
+    let documentIds = []
+    let nombreEtapa = ''
+    if (incluirEtapa) {
+      const etapa = etapas.find((e) => e.id === etapaEnvioId)
+      if (!etapa) {
+        alert('Elige la etapa que quieres incluir en el mismo correo.')
+        return
+      }
+      const deLaEtapa = docsCaso.filter((d) => d.stage_id === etapa.id)
+      documentIds = deLaEtapa.filter((d) => docsMarcados[d.id]).map((d) => d.id)
+      if (deLaEtapa.length && !documentIds.length) {
+        alert('Marca al menos un documento de la etapa, o desactiva “Incluir una etapa”.')
+        return
+      }
+      stageId = etapa.id
+      nombreEtapa = etapa.nombre || 'la etapa'
+    }
     const quien = destino === 'abogado'
       ? `al abogado asignado${nombreAbogado ? ` (${nombreAbogado})` : ''}`
       : `al cliente (${nombreCliente})`
-    const sigue = window.confirm(`Se enviará ${quien} el PDF tal como está en la vista previa.`)
+    const extra = stageId
+      ? ` y la etapa «${nombreEtapa}»${documentIds.length ? ` con ${documentIds.length} documento${documentIds.length === 1 ? '' : 's'}` : ''}`
+      : ''
+    const sigue = window.confirm(
+      stageId
+        ? `Se enviará ${quien} un solo correo con el informe${extra}.`
+        : `Se enviará ${quien} el PDF tal como está en la vista previa.`
+    )
     if (!sigue) return
     setEnviandoPdf(true)
     try {
@@ -514,13 +549,21 @@ export default function InformeCliente({ casoId, onClose }) {
           pdfBase64,
           nombre: listo.archivo,
           destinatario: destino,
+          stageId,
+          documentIds,
         })
       } catch (e) {
         const msg = e?.message || String(e)
-        if (!/documento|nota o una tarea/i.test(msg)) throw e
+        if (stageId || !/documento|nota o una tarea/i.test(msg)) throw e
         res = await enviarInformeComoDocumento(listo)
       }
-      alert(`Informe enviado a ${res.sent_to}.`)
+      const nAdj = res.attached_count || 1
+      const omitidos = res.omitted?.length ? `\nNo se adjuntaron por tamaño: ${res.omitted.join(', ')}.` : ''
+      alert(
+        stageId
+          ? `Un solo correo enviado a ${res.sent_to} con el informe${nAdj > 1 ? ` y ${nAdj - 1} documento${nAdj - 1 === 1 ? '' : 's'} de la etapa` : ''}.${omitidos}`
+          : `Informe enviado a ${res.sent_to}.`
+      )
     } catch (e) {
       alert('No se pudo enviar el informe: ' + (e.message || e))
     } finally {
@@ -619,6 +662,7 @@ export default function InformeCliente({ casoId, onClose }) {
   }
 
   const entradasMarcadas = Object.values(opciones.cronologiaIds || {}).filter(Boolean).length
+  const docsDeEtapa = etapaEnvioId ? docsCaso.filter((d) => d.stage_id === etapaEnvioId) : []
   const hayDescripcion = !!(caso.descripcion || '').trim()
   const textoSituacion = [
     opciones.situacionPartes?.estado ? frasesSituacion.estado : null,
@@ -632,7 +676,7 @@ export default function InformeCliente({ casoId, onClose }) {
           <div>
             <h2 style={styles.shellTitulo}>Armar informe</h2>
             <p style={styles.shellSub}>
-              Elige qué verá el cliente. Los datos del caso siempre van.
+              Elige qué verá el cliente. Los datos del caso siempre van. Puedes adjuntar una etapa en el mismo correo.
             </p>
           </div>
           <div style={styles.headerBtns}>
@@ -664,7 +708,9 @@ export default function InformeCliente({ casoId, onClose }) {
               style={{ ...styles.btnEnviar, opacity: ocupadoPdf ? 0.7 : 1 }}
               onClick={enviarPdf}
               disabled={ocupadoPdf}
-              title={destino === 'abogado' ? 'Envía el PDF al abogado asignado.' : 'Envía el PDF al correo del cliente.'}
+              title={incluirEtapa
+                ? 'Envía el informe y la etapa en un solo correo.'
+                : (destino === 'abogado' ? 'Envía el PDF al abogado asignado.' : 'Envía el PDF al correo del cliente.')}
             >
               <Mail size={16} /> {enviandoPdf ? 'Enviando...' : 'Enviar'}
             </button>
@@ -792,6 +838,63 @@ export default function InformeCliente({ casoId, onClose }) {
                 {!proximaAudiencia && <span style={styles.checkHint}>No hay audiencia próxima</span>}
               </span>
             </label>
+
+            <div style={styles.grupo}>
+              <label style={styles.grupoCabeza}>
+                <input
+                  type="checkbox"
+                  checked={incluirEtapa}
+                  onChange={() => {
+                    setIncluirEtapa((prev) => {
+                      if (prev) {
+                        setEtapaEnvioId('')
+                        setDocsMarcados({})
+                      }
+                      return !prev
+                    })
+                  }}
+                />
+                <span>
+                  <strong>Incluir una etapa en el mismo correo</strong>
+                  <span style={styles.checkHint}>
+                    El informe y el PDF de la etapa salen juntos, en un solo envío.
+                  </span>
+                </span>
+              </label>
+              {incluirEtapa && (
+                <div style={styles.grupoCuerpo}>
+                  <select
+                    style={styles.selectEtapa}
+                    value={etapaEnvioId}
+                    onChange={(e) => {
+                      const id = e.target.value
+                      setEtapaEnvioId(id)
+                      const marcados = {}
+                      docsCaso.filter((d) => d.stage_id === id).forEach((d) => { marcados[d.id] = true })
+                      setDocsMarcados(marcados)
+                    }}
+                  >
+                    <option value="">Elige la etapa</option>
+                    {etapas.map((etapa) => (
+                      <option key={etapa.id} value={etapa.id}>{etapa.nombre}</option>
+                    ))}
+                  </select>
+                  {etapaEnvioId && docsDeEtapa.length === 0 && (
+                    <span style={styles.checkHint}>Esta etapa no tiene documentos. El correo igual nombrará la etapa junto al informe.</span>
+                  )}
+                  {docsDeEtapa.map((doc) => (
+                    <label key={doc.id} style={styles.entradaOpcion}>
+                      <input
+                        type="checkbox"
+                        checked={!!docsMarcados[doc.id]}
+                        onChange={() => setDocsMarcados((prev) => ({ ...prev, [doc.id]: !prev[doc.id] }))}
+                      />
+                      <span style={styles.actCheckTexto}>{doc.nombre}</span>
+                    </label>
+                  ))}
+                </div>
+              )}
+            </div>
           </aside>
 
           <div className="informe-preview-wrap" style={styles.previewWrap}>
@@ -1276,6 +1379,15 @@ const styles = {
     backgroundColor: '#1a1a2e', color: '#c9a84c', border: 'none',
     padding: '8px 16px', borderRadius: '8px', cursor: 'pointer',
     fontWeight: 600, fontSize: '13px',
+  },
+  selectEtapa: {
+    width: '100%',
+    padding: '8px 10px',
+    borderRadius: '8px',
+    border: '1px solid #d5dbe3',
+    background: '#fff',
+    color: '#1a1a2e',
+    fontSize: '12px',
   },
   selectDestino: {
     padding: '8px 10px',

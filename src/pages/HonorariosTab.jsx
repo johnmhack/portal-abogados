@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { supabase } from '../supabase'
-import { Plus, Trash2 } from 'lucide-react'
+import { Plus, Trash2, FileText, Eye, Download, X } from 'lucide-react'
 import { formatearCOP, parseMonto } from '../lib/dinero'
 import { notificarHonorario } from '../components/NotificacionesCampana'
 
@@ -37,6 +37,8 @@ export default function HonorariosTab({ casoId, puedeEditar = true, puedeBorrar 
   const [abono, setAbono] = useState({ monto: '', fecha: hoyISO(), notas: '' })
   const [guardando, setGuardando] = useState(false)
   const [eliminar, setEliminar] = useState(null)
+  const [subiendoContrato, setSubiendoContrato] = useState(false)
+  const [vistaContrato, setVistaContrato] = useState(null)
 
   const cargar = async () => {
     setLoading(true)
@@ -111,6 +113,107 @@ export default function HonorariosTab({ casoId, puedeEditar = true, puedeBorrar 
     cargar()
   }
 
+  const esPdfNombre = (nombre = '') => /\.pdf$/i.test(nombre)
+  const esImagenNombre = (nombre = '') => /\.(jpe?g|png|gif|webp)$/i.test(nombre)
+
+  const asegurarHonorario = async () => {
+    if (honorario?.id) return honorario
+    const monto = parseMonto(total)
+    const payload = {
+      case_id: casoId,
+      total_pactado: Number.isFinite(monto) && monto >= 0 ? monto : 0,
+      notas: notas.trim() || null,
+      actualizado_en: new Date().toISOString(),
+    }
+    const { data, error } = await supabase.from('honorarios').insert([payload]).select('*').single()
+    if (error) throw error
+    return data
+  }
+
+  const subirContrato = async (file) => {
+    if (!file || !puedeEditar) return
+    setSubiendoContrato(true)
+    try {
+      const acuerdo = await asegurarHonorario()
+      const safeName = file.name.replace(/[^\w.\-áéíóúñÁÉÍÓÚÑ ]+/g, '_')
+      const path = `honorarios/${casoId}/${Date.now()}_${safeName}`
+      const { error: uploadError } = await supabase.storage.from('contratos').upload(path, file)
+      if (uploadError) throw uploadError
+      const { error: updateError } = await supabase
+        .from('honorarios')
+        .update({
+          contrato_url: path,
+          contrato_nombre: file.name,
+          actualizado_en: new Date().toISOString(),
+        })
+        .eq('id', acuerdo.id)
+      if (updateError) throw updateError
+      if (acuerdo.contrato_url && acuerdo.contrato_url !== path) {
+        await supabase.storage.from('contratos').remove([acuerdo.contrato_url])
+      }
+      cargar()
+    } catch (e) {
+      alert('No se pudo cargar el contrato: ' + (e.message || e))
+    } finally {
+      setSubiendoContrato(false)
+    }
+  }
+
+  const abrirContrato = async () => {
+    if (!honorario?.contrato_url) return
+    if (vistaContrato?.url) URL.revokeObjectURL(vistaContrato.url)
+    const { data, error } = await supabase.storage.from('contratos').download(honorario.contrato_url)
+    if (error || !data) {
+      alert('No se pudo abrir el contrato: ' + (error?.message || 'archivo no encontrado'))
+      return
+    }
+    setVistaContrato({
+      url: URL.createObjectURL(data),
+      nombre: honorario.contrato_nombre || 'Contrato de honorarios',
+    })
+  }
+
+  const cerrarVistaContrato = () => {
+    if (vistaContrato?.url) URL.revokeObjectURL(vistaContrato.url)
+    setVistaContrato(null)
+  }
+
+  const descargarContrato = async () => {
+    if (!honorario?.contrato_url) return
+    const { data, error } = await supabase.storage.from('contratos').download(honorario.contrato_url)
+    if (error || !data) {
+      alert('No se pudo descargar el contrato: ' + (error?.message || 'archivo no encontrado'))
+      return
+    }
+    const url = URL.createObjectURL(data)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = honorario.contrato_nombre || 'contrato-honorarios'
+    a.click()
+    URL.revokeObjectURL(url)
+  }
+
+  const quitarContrato = async () => {
+    if (!honorario?.contrato_url || !puedeBorrar) return
+    if (!window.confirm('¿Quitar el contrato de honorarios de este caso?')) return
+    if (honorario.contrato_url) {
+      await supabase.storage.from('contratos').remove([honorario.contrato_url])
+    }
+    const { error } = await supabase
+      .from('honorarios')
+      .update({
+        contrato_url: null,
+        contrato_nombre: null,
+        actualizado_en: new Date().toISOString(),
+      })
+      .eq('id', honorario.id)
+    if (error) {
+      alert('No se pudo quitar el contrato: ' + error.message)
+      return
+    }
+    cargar()
+  }
+
   const agregarCuota = async () => {
     if (!honorario) return
     if (!cuota.concepto.trim() || !parseMonto(cuota.monto)) {
@@ -170,11 +273,6 @@ export default function HonorariosTab({ casoId, puedeEditar = true, puedeBorrar 
       alert('No se pudo registrar el abono: ' + error.message)
       return
     }
-    await notificarHonorario({
-      caseId: casoId,
-      titulo: 'Abono de honorarios',
-      mensaje: `Abono de ${formatearCOP(monto)} el ${abono.fecha}.`,
-    })
     setAbono({ monto: '', fecha: hoyISO(), notas: '' })
     cargar()
   }
@@ -242,6 +340,52 @@ export default function HonorariosTab({ casoId, puedeEditar = true, puedeBorrar 
       ) : (
         <p style={s.meta}>{honorario?.notas || 'Sin notas en el acuerdo.'}</p>
       )}
+
+      <h4 style={s.h4}>Contrato de honorarios</h4>
+      <div style={s.contratoBox}>
+        <div style={s.docIdentidad}>
+          <FileText size={18} color="#c9a84c" />
+          <div style={{ minWidth: 0 }}>
+            <p style={s.rowTitulo}>
+              {honorario?.contrato_nombre || 'Sin contrato cargado'}
+            </p>
+            <p style={s.meta}>PDF, Word o imagen del acuerdo firmado.</p>
+          </div>
+        </div>
+        <div style={s.docAcciones}>
+          {honorario?.contrato_url && (
+            <>
+              <button style={s.btnMini} onClick={abrirContrato} title="Ver contrato">
+                <Eye size={14} /> Ver
+              </button>
+              <button style={s.btnMini} onClick={descargarContrato} title="Descargar contrato">
+                <Download size={14} /> Descargar
+              </button>
+            </>
+          )}
+          {puedeEditar && (
+            <label style={{ ...s.btnMini, ...s.btnMiniPrimary, opacity: subiendoContrato ? 0.7 : 1, cursor: subiendoContrato ? 'wait' : 'pointer' }}>
+              {subiendoContrato ? 'Cargando...' : honorario?.contrato_url ? 'Reemplazar' : 'Cargar contrato'}
+              <input
+                type="file"
+                accept=".pdf,.doc,.docx,image/jpeg,image/png,application/pdf"
+                style={{ display: 'none' }}
+                disabled={subiendoContrato}
+                onChange={e => {
+                  const file = e.target.files?.[0]
+                  e.target.value = ''
+                  if (file) subirContrato(file)
+                }}
+              />
+            </label>
+          )}
+          {puedeBorrar && honorario?.contrato_url && (
+            <button style={s.iconBtn} onClick={quitarContrato} title="Quitar contrato">
+              <Trash2 size={14} />
+            </button>
+          )}
+        </div>
+      </div>
 
       {!honorario ? (
         <p style={s.hint}>Primero define el valor pactado. Después podrás agregar cuotas y abonos.</p>
@@ -337,6 +481,24 @@ export default function HonorariosTab({ casoId, puedeEditar = true, puedeBorrar 
           )}
         </>
       )}
+
+      {vistaContrato && (
+        <div style={s.overlay} onClick={cerrarVistaContrato}>
+          <div style={s.visor} onClick={e => e.stopPropagation()}>
+            <div style={s.visorHead}>
+              <h3 style={{ margin: 0, fontSize: '16px' }}>{vistaContrato.nombre}</h3>
+              <button style={s.iconBtn} onClick={cerrarVistaContrato}><X size={18} /></button>
+            </div>
+            {esImagenNombre(vistaContrato.nombre) ? (
+              <img src={vistaContrato.url} alt={vistaContrato.nombre} style={s.visorImg} />
+            ) : esPdfNombre(vistaContrato.nombre) ? (
+              <iframe src={vistaContrato.url} title={vistaContrato.nombre} style={s.visorFrame} />
+            ) : (
+              <p style={s.meta}>Este archivo no se puede previsualizar. Descárgalo para abrirlo.</p>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   )
 }
@@ -362,9 +524,11 @@ const s = {
     borderRadius: '8px', cursor: 'pointer', fontWeight: 600, fontSize: '13px',
   },
   btnMini: {
-    background: 'none', border: '1px solid #dfe6e9', borderRadius: '8px', padding: '6px 10px',
-    cursor: 'pointer', fontSize: '11px', fontWeight: 600, color: '#636e72',
+    display: 'inline-flex', alignItems: 'center', gap: '5px',
+    background: '#fff', border: '1px solid #d5dbe3', borderRadius: '8px', padding: '6px 10px',
+    cursor: 'pointer', fontSize: '12px', fontWeight: 600, color: '#1a1a2e', lineHeight: 1,
   },
+  btnMiniPrimary: { background: '#1a1a2e', color: '#c9a84c', border: '1px solid #1a1a2e' },
   iconBtn: { background: 'none', border: '1px solid #dfe6e9', borderRadius: '6px', padding: '6px', cursor: 'pointer', color: '#636e72' },
   btnDanger: { backgroundColor: '#d63031', color: '#fff', border: 'none', borderRadius: '8px', padding: '6px 10px', cursor: 'pointer', fontSize: '11px', fontWeight: 600 },
   row: { display: 'flex', alignItems: 'center', gap: '10px', padding: '12px 0', borderBottom: '1px solid #f0f2f5' },
@@ -373,4 +537,21 @@ const s = {
   hint: { fontSize: '13px', color: '#8a94a6', marginTop: '8px' },
   empty: { color: '#636e72', lineHeight: 1.5 },
   badge: { padding: '4px 10px', borderRadius: '20px', fontSize: '11px', fontWeight: 700, whiteSpace: 'nowrap' },
+  contratoBox: {
+    display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap',
+    padding: '12px 14px', background: '#f7f8fa', borderRadius: '10px', border: '1px solid #eef0f3',
+  },
+  docIdentidad: { display: 'flex', alignItems: 'center', gap: '10px', minWidth: '200px', flex: '1 1 220px' },
+  docAcciones: { display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', marginLeft: 'auto' },
+  overlay: {
+    position: 'fixed', inset: 0, backgroundColor: 'rgba(0,0,0,0.5)',
+    display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 300, padding: '16px',
+  },
+  visor: {
+    background: '#fff', borderRadius: '16px', padding: '20px', width: '100%', maxWidth: '900px',
+    maxHeight: '90vh', display: 'flex', flexDirection: 'column', gap: '12px',
+  },
+  visorHead: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px' },
+  visorImg: { width: '100%', maxHeight: '70vh', objectFit: 'contain', background: '#f8f9fa', borderRadius: '8px' },
+  visorFrame: { width: '100%', height: '70vh', border: 'none', borderRadius: '8px', background: '#f8f9fa' },
 }

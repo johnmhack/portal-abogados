@@ -36,6 +36,12 @@ const statusColor = {
   cerrado: '#636e72', ganado: '#00b894', perdido: '#d63031',
 }
 
+const ARCHIVOS_EQUIPO = [
+  { clave: 'contrato', titulo: 'Contrato SAR', urlKey: 'contrato_url', nombreKey: 'contrato_nombre', ocultarEnAdmin: true },
+  { clave: 'hoja-vida', titulo: 'Hoja de vida', urlKey: 'hoja_vida_url', nombreKey: 'hoja_vida_nombre' },
+  { clave: 'tarjeta', titulo: 'Tarjeta profesional', urlKey: 'tarjeta_url', nombreKey: 'tarjeta_nombre' },
+]
+
 export default function DashboardAdmin({ session, userProfile }) {
   const [sidebarOpen, setSidebarOpen] = useState(true)
   const [casoInicialId, setCasoInicialId] = useState(null)
@@ -519,8 +525,9 @@ function AdminAbogados({ esSuperadmin, esAsistente = false, userProfile }) {
     setBorrandoId(abogado.id)
     // Liberar casos antes de borrar
     await supabase.from('cases').update({ abogado_id: null }).eq('abogado_id', abogado.id)
-    if (abogado.contrato_url) {
-      await supabase.storage.from('contratos').remove([abogado.contrato_url])
+    const rutas = ARCHIVOS_EQUIPO.map(spec => abogado[spec.urlKey]).filter(Boolean)
+    if (rutas.length) {
+      await supabase.storage.from('contratos').remove(rutas)
     }
     const { error } = await supabase.from('users').delete().eq('id', abogado.id)
     setBorrandoId(null)
@@ -531,40 +538,47 @@ function AdminAbogados({ esSuperadmin, esAsistente = false, userProfile }) {
     fetchAbogados()
   }
 
-  const obtenerContratoUrl = async (abogado) => {
-    if (!abogado?.contrato_url) return null
-    const { data, error } = await supabase.storage.from('contratos').download(abogado.contrato_url)
+  const esPdfNombre = (nombre = '') => /\.pdf$/i.test(nombre)
+  const esImagenNombre = (nombre = '') => /\.(jpe?g|png|gif|webp)$/i.test(nombre)
+
+  const abrirArchivoEquipo = async (abogado, spec) => {
+    const ruta = abogado?.[spec.urlKey]
+    if (!ruta) return null
+    const { data, error } = await supabase.storage.from('contratos').download(ruta)
     if (error || !data) {
-      alert('No se pudo abrir el contrato: ' + (error?.message || 'archivo no encontrado'))
+      alert('No se pudo abrir el archivo: ' + (error?.message || 'archivo no encontrado'))
       return null
     }
     return URL.createObjectURL(data)
   }
 
-  const esPdfNombre = (nombre = '') => /\.pdf$/i.test(nombre)
-  const esImagenNombre = (nombre = '') => /\.(jpe?g|png|gif|webp)$/i.test(nombre)
-
-  const subirContrato = async (userId, file) => {
+  const subirArchivoEquipo = async (userId, file, spec, anteriorUrl) => {
     if (!userId || !file) return null
     const safeName = file.name.replace(/[^\w.\-áéíóúñÁÉÍÓÚÑ ]+/g, '_')
-    const path = `${userId}/${Date.now()}_${safeName}`
-    const { error: uploadError } = await supabase.storage.from('contratos').upload(path, file, { upsert: true })
+    const path = `${userId}/${spec.clave}/${Date.now()}_${safeName}`
+    const { error: uploadError } = await supabase.storage.from('contratos').upload(path, file)
     if (uploadError) throw uploadError
     const { error: updateError } = await supabase
       .from('users')
-      .update({ contrato_url: path, contrato_nombre: file.name })
+      .update({ [spec.urlKey]: path, [spec.nombreKey]: file.name })
       .eq('id', userId)
-    if (updateError) throw updateError
+    if (updateError) {
+      await supabase.storage.from('contratos').remove([path])
+      throw updateError
+    }
+    if (anteriorUrl && anteriorUrl !== path) {
+      await supabase.storage.from('contratos').remove([anteriorUrl])
+    }
     return path
   }
 
-  const verContrato = async (abogado) => {
+  const verArchivoEquipo = async (abogado, spec) => {
     if (vistaContrato?.url) URL.revokeObjectURL(vistaContrato.url)
-    const url = await obtenerContratoUrl(abogado)
+    const url = await abrirArchivoEquipo(abogado, spec)
     if (!url) return
     setVistaContrato({
       url,
-      nombre: abogado.contrato_nombre || 'Contrato SAR',
+      nombre: abogado[spec.nombreKey] || spec.titulo,
       abogado: `${abogado.nombre || ''} ${abogado.apellido || ''}`.trim(),
     })
   }
@@ -574,27 +588,25 @@ function AdminAbogados({ esSuperadmin, esAsistente = false, userProfile }) {
     setVistaContrato(null)
   }
 
-  const descargarContrato = async (abogado) => {
-    const url = await obtenerContratoUrl(abogado)
+  const descargarArchivoEquipo = async (abogado, spec) => {
+    const url = await abrirArchivoEquipo(abogado, spec)
     if (!url) return
     const a = document.createElement('a')
     a.href = url
-    a.download = abogado.contrato_nombre || 'contrato-sar.pdf'
+    a.download = abogado[spec.nombreKey] || spec.titulo
     a.click()
     URL.revokeObjectURL(url)
   }
 
-  const reemplazarContrato = async (abogado, file) => {
+  const reemplazarArchivoEquipo = async (abogado, file, spec) => {
     if (!file) return
-    setSubiendoId(abogado.id)
+    const marca = `${abogado.id}:${spec.clave}`
+    setSubiendoId(marca)
     try {
-      if (abogado.contrato_url) {
-        await supabase.storage.from('contratos').remove([abogado.contrato_url])
-      }
-      await subirContrato(abogado.id, file)
+      await subirArchivoEquipo(abogado.id, file, spec, abogado[spec.urlKey])
       fetchAbogados()
     } catch (e) {
-      alert('Error al subir contrato: ' + e.message)
+      alert(`No se pudo subir ${spec.titulo.toLowerCase()}: ` + e.message)
     } finally {
       setSubiendoId(null)
     }
@@ -630,7 +642,7 @@ function AdminAbogados({ esSuperadmin, esAsistente = false, userProfile }) {
 
       if (contratoFile && data.profile_id) {
         try {
-          await subirContrato(data.profile_id, contratoFile)
+          await subirArchivoEquipo(data.profile_id, contratoFile, ARCHIVOS_EQUIPO[0], null)
         } catch (e) {
           alert('Usuario creado, pero falló el contrato: ' + e.message)
         }
@@ -688,66 +700,36 @@ function AdminAbogados({ esSuperadmin, esAsistente = false, userProfile }) {
     const estaActivo = a.activo !== false
     const esAdminDespacho = a.rol === 'admin'
     const rolEtiqueta = esAdminDespacho ? etiquetaRolAsignacion(a.rol) : a.rol
+    const archivos = ARCHIVOS_EQUIPO.filter(spec => !(spec.ocultarEnAdmin && esAdminDespacho))
     return (
       <div key={a.id} style={{ ...styles.userRow, opacity: estaActivo ? 1 : 0.72 }}>
-        <div style={styles.userAvatar}>{a.nombre?.[0]}{a.apellido?.[0]}</div>
-        <div style={styles.miembroInfo}>
-          <div style={styles.miembroInfoTop}>
-            <p style={styles.miembroNombre}>{a.nombre} {a.apellido}</p>
-            <span style={{ ...styles.badge, backgroundColor: (rolColor[a.rol] || '#636e72') + '20', color: rolColor[a.rol] || '#636e72' }}>
-              {rolEtiqueta}
-            </span>
+        <div style={styles.miembroCabeza}>
+          <div style={styles.userAvatar}>{a.nombre?.[0]}{a.apellido?.[0]}</div>
+          <div style={styles.miembroInfo}>
+            <div style={styles.miembroInfoTop}>
+              <p style={styles.miembroNombre}>{a.nombre} {a.apellido}</p>
+              <span style={{ ...styles.badge, backgroundColor: (rolColor[a.rol] || '#636e72') + '20', color: rolColor[a.rol] || '#636e72' }}>
+                {rolEtiqueta}
+              </span>
+            </div>
+            <p style={styles.miembroEmail}>{a.email}</p>
+            {esAdminDespacho && (
+              <p style={styles.userContratoOk}>Administración del despacho · puede asignarse casos</p>
+            )}
+            {!estaActivo && (
+              <p style={styles.userInactivo}>Acceso desactivado</p>
+            )}
           </div>
-          <p style={styles.miembroEmail}>{a.email}</p>
-          {esAdminDespacho ? (
-            <p style={styles.userContratoOk}>Administración del despacho · puede asignarse casos</p>
-          ) : a.contrato_url ? (
-            <p style={styles.userContratoOk}>Contrato: {a.contrato_nombre || 'Adjunto'}</p>
-          ) : (
-            <p style={styles.userContratoNo}>Sin contrato SAR</p>
-          )}
-          {!estaActivo && (
-            <p style={styles.userInactivo}>Acceso desactivado</p>
-          )}
-        </div>
-
-        <div style={styles.userActions}>
-          <div style={styles.actionRow}>
+          <div style={styles.userActions}>
             {['abogado', 'socio', 'contador', 'admin'].includes(a.rol) && (
               <button
-                style={styles.btnAcceso}
+                style={styles.btnInforme}
                 title="Generar informe de gestión"
                 onClick={() => setInformeAbogado(a)}
               >
                 <ClipboardList size={14} /> Informe
               </button>
             )}
-            {!esAdminDespacho && (
-              <>
-            {a.contrato_url && (
-              <>
-                <button style={styles.btnAcceso} onClick={() => verContrato(a)} title="Ver contrato">
-                  <Eye size={14} /> Ver
-                </button>
-                <button style={styles.btnAccesoIcon} onClick={() => descargarContrato(a)} title="Descargar contrato">
-                  <Download size={14} />
-                </button>
-              </>
-            )}
-            <label style={{ ...styles.btnAcceso, cursor: subiendoId === a.id ? 'wait' : 'pointer', opacity: subiendoId === a.id ? 0.6 : 1 }}>
-              <FileText size={14} /> {a.contrato_url ? 'Reemplazar' : 'Subir contrato'}
-              <input
-                type="file"
-                accept=".pdf,.doc,.docx,image/jpeg,image/png"
-                style={{ display: 'none' }}
-                disabled={subiendoId === a.id}
-                onChange={e => {
-                  const file = e.target.files?.[0]
-                  e.target.value = ''
-                  if (file) reemplazarContrato(a, file)
-                }}
-              />
-            </label>
             {esSuperadmin && a.rol !== 'superadmin' && a.id !== userProfile?.id && (
               <button
                 style={styles.btnBorrarUser}
@@ -783,9 +765,51 @@ function AdminAbogados({ esSuperadmin, esAsistente = false, userProfile }) {
                 </button>
               </div>
             )}
-              </>
-            )}
           </div>
+        </div>
+
+        <div style={styles.docLista}>
+          {archivos.map(spec => {
+            const tiene = !!a[spec.urlKey]
+            const marca = `${a.id}:${spec.clave}`
+            const ocupado = subiendoId === marca
+            return (
+              <div key={spec.clave} style={styles.docFila}>
+                <div style={styles.docTexto}>
+                  <p style={styles.docTitulo}>{spec.titulo}</p>
+                  <p style={{ ...styles.docNombre, color: tiene ? '#2d6a4f' : '#8a94a6' }}>
+                    {tiene ? (a[spec.nombreKey] || 'Archivo cargado') : 'Sin archivo'}
+                  </p>
+                </div>
+                <div style={styles.docAcciones}>
+                  {tiene && (
+                    <>
+                      <button style={styles.btnDoc} onClick={() => verArchivoEquipo(a, spec)} title="Ver">
+                        <Eye size={14} /> Ver
+                      </button>
+                      <button style={styles.btnDoc} onClick={() => descargarArchivoEquipo(a, spec)} title="Descargar">
+                        <Download size={14} /> Descargar
+                      </button>
+                    </>
+                  )}
+                  <label style={{ ...styles.btnDoc, ...styles.btnDocPrimary, opacity: ocupado ? 0.65 : 1, cursor: ocupado ? 'wait' : 'pointer' }}>
+                    <FileText size={14} /> {ocupado ? 'Cargando...' : tiene ? 'Reemplazar' : 'Subir'}
+                    <input
+                      type="file"
+                      accept=".pdf,.doc,.docx,image/jpeg,image/png"
+                      style={{ display: 'none' }}
+                      disabled={ocupado}
+                      onChange={e => {
+                        const file = e.target.files?.[0]
+                        e.target.value = ''
+                        if (file) reemplazarArchivoEquipo(a, file, spec)
+                      }}
+                    />
+                  </label>
+                </div>
+              </div>
+            )
+          })}
         </div>
       </div>
     )
@@ -1257,9 +1281,11 @@ const styles = {
     fontWeight: '600', textTransform: 'capitalize', display: 'inline-block',
   },
   userRow: {
-    display: 'flex', alignItems: 'flex-start', gap: '16px',
-    padding: '16px 0', borderBottom: '1px solid #f0f2f5',
+    display: 'flex', flexDirection: 'column', gap: '12px',
+    padding: '14px', margin: '10px 0',
+    border: '1px solid #e6e9ee', borderRadius: '12px', background: '#fff',
   },
+  miembroCabeza: { display: 'flex', alignItems: 'flex-start', gap: '14px', flexWrap: 'wrap' },
   miembroInfo: { flex: 1, minWidth: 0 },
   miembroInfoTop: { display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', marginBottom: '4px' },
   miembroNombre: { fontSize: '15px', fontWeight: '600', color: '#1a1a2e', margin: 0 },
@@ -1269,9 +1295,33 @@ const styles = {
   userInactivo: { fontSize: '12px', color: '#d63031', margin: '4px 0 0', fontWeight: 600 },
   userActions: {
     display: 'flex', alignItems: 'center', justifyContent: 'flex-end',
-    flexShrink: 0, maxWidth: '100%',
+    gap: '8px', flexShrink: 0, marginLeft: 'auto', flexWrap: 'wrap',
   },
-  actionRow: { display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', justifyContent: 'flex-end' },
+  docLista: { display: 'flex', flexDirection: 'column', gap: '8px' },
+  docFila: {
+    display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap',
+    padding: '10px 12px', background: '#f7f8fa', borderRadius: '10px',
+  },
+  docTexto: { minWidth: '180px', flex: '1 1 180px' },
+  docTitulo: { margin: 0, fontSize: '12px', fontWeight: 700, color: '#1a1a2e' },
+  docNombre: {
+    margin: '2px 0 0', fontSize: '12px',
+    overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+  },
+  docAcciones: { display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', marginLeft: 'auto' },
+  btnDoc: {
+    display: 'inline-flex', alignItems: 'center', gap: '5px',
+    background: '#fff', color: '#1a1a2e', border: '1px solid #d5dbe3',
+    padding: '6px 10px', borderRadius: '8px', cursor: 'pointer',
+    fontSize: '12px', fontWeight: 600, lineHeight: 1,
+  },
+  btnDocPrimary: { background: '#1a1a2e', color: '#c9a84c', border: '1px solid #1a1a2e' },
+  btnInforme: {
+    display: 'inline-flex', alignItems: 'center', gap: '5px',
+    background: '#fff', color: '#1a1a2e', border: '1px solid #c9a84c',
+    padding: '6px 12px', borderRadius: '8px', cursor: 'pointer',
+    fontSize: '12px', fontWeight: 700,
+  },
   accesoInline: {
     display: 'inline-flex', alignItems: 'center', gap: '8px',
     marginLeft: '4px', paddingLeft: '10px',

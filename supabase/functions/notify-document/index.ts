@@ -402,25 +402,42 @@ function informeHtml(opts: {
   logoSrc: string
   paraAbogado?: boolean
   nombreClienteCaso?: string
+  nombreEtapa?: string | null
+  archivosEtapa?: string[]
+  omitidos?: string[]
 }) {
   const nombre = escapeHtml(opts.nombreCliente)
   const proceso = escapeHtml(
     opts.radicado ? `${opts.tituloCaso} / ${opts.radicado}` : opts.tituloCaso,
   )
   const fecha = escapeHtml(opts.fechaRegistro)
+  const archivosEtapa = opts.archivosEtapa || []
+  const omitidos = opts.omitidos || []
+  const conEtapa = !!(opts.nombreEtapa || archivosEtapa.length)
   const filas = [
     filaDetalle('Proceso', proceso),
   ]
   if (opts.paraAbogado && opts.nombreClienteCaso) {
     filas.push(filaDetalle('Cliente', escapeHtml(opts.nombreClienteCaso)))
   }
-  filas.push(
-    filaDetalle('Documento', 'Informe de avance del proceso (PDF)'),
-    filaDetalle('Fecha', fecha, true),
-  )
-  const introInforme = opts.paraAbogado
-    ? `Le compartimos el informe de avance del proceso${opts.nombreClienteCaso ? ` de ${escapeHtml(opts.nombreClienteCaso)}` : ''}. El documento va adjunto a este correo.`
-    : 'Le enviamos el informe de avance de su proceso, con el estado y las actuaciones registradas hasta la fecha. El documento va adjunto a este correo.'
+  filas.push(filaDetalle('Informe', 'Informe de avance del proceso (PDF)'))
+  if (opts.nombreEtapa) {
+    filas.push(filaDetalle('Etapa procesal', escapeHtml(opts.nombreEtapa)))
+  }
+  if (archivosEtapa.length) {
+    filas.push(filaDetalle('Documentos de la etapa', listaHtml(archivosEtapa)))
+  }
+  filas.push(filaDetalle('Fecha', fecha, true))
+  const introInforme = conEtapa
+    ? (opts.paraAbogado
+      ? `Le compartimos, en un solo correo, el informe de avance y la actuación de la etapa${opts.nombreClienteCaso ? ` del proceso de ${escapeHtml(opts.nombreClienteCaso)}` : ''}. Los documentos van adjuntos.`
+      : 'Le enviamos en un solo correo el informe de avance de su proceso y la actuación de la etapa indicada. Los documentos van adjuntos a este mensaje.')
+    : (opts.paraAbogado
+      ? `Le compartimos el informe de avance del proceso${opts.nombreClienteCaso ? ` de ${escapeHtml(opts.nombreClienteCaso)}` : ''}. El documento va adjunto a este correo.`
+      : 'Le enviamos el informe de avance de su proceso, con el estado y las actuaciones registradas hasta la fecha. El documento va adjunto a este correo.')
+  const avisoOmitidos = omitidos.length
+    ? `<p style="margin:0 0 12px;">No se adjuntaron por tamaño: ${escapeHtml(omitidos.join(', '))}.</p>`
+    : ''
   const cierreInforme = opts.paraAbogado
     ? 'Este aviso es para el abogado asignado al proceso.'
     : 'Continuaremos realizando el seguimiento jurídico de su proceso y le mantendremos informado(a) sobre las actuaciones relevantes.'
@@ -448,7 +465,7 @@ function informeHtml(opts: {
           </tr>
           <tr>
             <td style="background:#0c1630;padding:8px 32px 28px;">
-              <h1 style="margin:0;color:#ffffff;font-size:26px;line-height:1.3;font-weight:400;">Informe de avance del proceso</h1>
+              <h1 style="margin:0;color:#ffffff;font-size:26px;line-height:1.3;font-weight:400;">${conEtapa ? 'Informe y actuación del proceso' : 'Informe de avance del proceso'}</h1>
             </td>
           </tr>
           <tr>
@@ -464,6 +481,7 @@ function informeHtml(opts: {
                   </td>
                 </tr>
               </table>
+              ${avisoOmitidos}
               <p style="margin:18px 0 22px;">${cierreInforme}</p>
               <table cellpadding="0" cellspacing="0">
                 <tr>
@@ -922,77 +940,9 @@ Deno.serve(async (req) => {
       nombreDestino = nombreClienteCaso || 'cliente'
     }
 
-    if (esInforme) {
-      const aprox = Math.floor(informePdf.length * 3 / 4)
-      if (aprox <= 0 || aprox > MAX_ATTACH_BYTES) {
-        throw new Error('El PDF del informe es demasiado grande para enviarlo por correo.')
-      }
-
-      const apiKeyInforme = Deno.env.get('RESEND_API_KEY')
-      if (!apiKeyInforme) throw new Error('Falta RESEND_API_KEY en los secretos de Supabase')
-
-      const fromInforme = Deno.env.get('RESEND_FROM') || 'SAR Consultores Integrales <onboarding@resend.dev>'
-      const tituloCasoInforme = caso.titulo || 'su proceso'
-      const logoInforme = logoPngBase64()
-      const logoSrcInforme = logoInforme
-        ? 'cid:logo-sar'
-        : (Deno.env.get('EMAIL_LOGO_URL') || 'https://portal-abogadossar.vercel.app/logo-sar.png')
-      const filename = nombrePdfSeguro(typeof body.informe_nombre === 'string' ? body.informe_nombre : 'Informe.pdf')
-      const attachmentsInforme: Record<string, string>[] = []
-      if (logoInforme) {
-        attachmentsInforme.push({
-          filename: 'logo-sar.png',
-          content: logoInforme,
-          content_id: 'logo-sar',
-          content_type: 'image/png',
-        })
-      }
-      attachmentsInforme.push({
-        filename,
-        content: informePdf,
-        content_type: 'application/pdf',
-      })
-
-      const resInforme = await fetch('https://api.resend.com/emails', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${apiKeyInforme}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          from: fromInforme,
-          to: [correo],
-          subject: paraAbogado
-            ? `Informe de avance para el abogado — ${tituloCasoInforme}`
-            : `Informe de avance del proceso — ${tituloCasoInforme}`,
-          html: informeHtml({
-            nombreCliente: nombreDestino,
-            tituloCaso: tituloCasoInforme,
-            radicado: caso.numero_radicado || null,
-            fechaRegistro: fechaDdMmYyyy(null),
-            logoSrc: logoSrcInforme,
-            paraAbogado,
-            nombreClienteCaso,
-          }),
-          attachments: attachmentsInforme,
-        }),
-      })
-
-      if (!resInforme.ok) {
-        const errBody = await resInforme.text()
-        throw new Error('Resend no pudo enviar el correo: ' + errBody)
-      }
-
-      return new Response(
-        JSON.stringify({
-          success: true,
-          sent_to: correo,
-          attached: true,
-          attached_count: 1,
-          omitted: [],
-        }),
-        { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-      )
+    const informeBytes = esInforme ? Math.floor(informePdf.length * 3 / 4) : 0
+    if (esInforme && (informeBytes <= 0 || informeBytes > MAX_ATTACH_BYTES)) {
+      throw new Error('El PDF del informe es demasiado grande para enviarlo por correo.')
     }
 
     const stageIdFinal = stageId || docs[0]?.stage_id
@@ -1014,9 +964,10 @@ Deno.serve(async (req) => {
 
     const pdfAdjuntos: { filename: string; content: string; content_type: string }[] = []
     const omitidos: string[] = []
-    let totalAdjuntos = 0
+    let totalAdjuntos = informeBytes
+    const docsAAdjuntos = esInforme ? docs.filter((d) => d.case_id === caseIdFinal) : docs
 
-    for (const doc of docs) {
+    for (const doc of docsAAdjuntos) {
       let fileBytes = await tamanoArchivo(supabaseUser, doc.url)
       if (fileBytes == null) fileBytes = await tamanoArchivo(admin, doc.url)
       if (fileBytes == null || fileBytes <= 0 || fileBytes > MAX_ATTACH_BYTES || totalAdjuntos + fileBytes > MAX_TOTAL_ATTACH_BYTES) {
@@ -1041,20 +992,89 @@ Deno.serve(async (req) => {
       })
     }
 
-    let conAdjunto = pdfAdjuntos.length > 0
-
     const apiKey = Deno.env.get('RESEND_API_KEY')
     if (!apiKey) throw new Error('Falta RESEND_API_KEY en los secretos de Supabase')
 
     const from = Deno.env.get('RESEND_FROM') || 'SAR Consultores Integrales <onboarding@resend.dev>'
     const tituloCaso = caso.titulo || 'su proceso'
-    const subject = paraAbogado
-      ? `Actuación del proceso — ${tituloCaso}`
-      : `Se ha registrado una nueva actuación — ${tituloCaso}`
     const logoB64 = logoPngBase64()
     const logoSrc = logoB64
       ? 'cid:logo-sar'
       : (Deno.env.get('EMAIL_LOGO_URL') || 'https://portal-abogadossar.vercel.app/logo-sar.png')
+
+    if (esInforme) {
+      const filename = nombrePdfSeguro(typeof body.informe_nombre === 'string' ? body.informe_nombre : 'Informe.pdf')
+      const conEtapa = !!(nombreEtapa || pdfAdjuntos.length)
+      const attachmentsInforme: Record<string, string>[] = []
+      if (logoB64) {
+        attachmentsInforme.push({
+          filename: 'logo-sar.png',
+          content: logoB64,
+          content_id: 'logo-sar',
+          content_type: 'image/png',
+        })
+      }
+      attachmentsInforme.push({
+        filename,
+        content: informePdf,
+        content_type: 'application/pdf',
+      })
+      for (const pdf of pdfAdjuntos) attachmentsInforme.push(pdf)
+
+      const resInforme = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          from,
+          to: [correo],
+          subject: conEtapa
+            ? (paraAbogado
+              ? `Informe y actuación para el abogado — ${tituloCaso}`
+              : `Informe y actuación del proceso — ${tituloCaso}`)
+            : (paraAbogado
+              ? `Informe de avance para el abogado — ${tituloCaso}`
+              : `Informe de avance del proceso — ${tituloCaso}`),
+          html: informeHtml({
+            nombreCliente: nombreDestino,
+            tituloCaso,
+            radicado: caso.numero_radicado || null,
+            fechaRegistro: fechaDdMmYyyy(null),
+            logoSrc,
+            paraAbogado,
+            nombreClienteCaso,
+            nombreEtapa,
+            archivosEtapa: pdfAdjuntos.map((d) => d.filename),
+            omitidos,
+          }),
+          attachments: attachmentsInforme,
+        }),
+      })
+
+      if (!resInforme.ok) {
+        const errBody = await resInforme.text()
+        throw new Error('Resend no pudo enviar el correo: ' + errBody)
+      }
+
+      return new Response(
+        JSON.stringify({
+          success: true,
+          sent_to: correo,
+          attached: true,
+          attached_count: 1 + pdfAdjuntos.length,
+          omitted: omitidos,
+        }),
+        { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      )
+    }
+
+    let conAdjunto = pdfAdjuntos.length > 0
+
+    const subject = paraAbogado
+      ? `Actuación del proceso — ${tituloCaso}`
+      : `Se ha registrado una nueva actuación — ${tituloCaso}`
     const htmlOpts = {
       nombreCliente: nombreDestino,
       tituloCaso,

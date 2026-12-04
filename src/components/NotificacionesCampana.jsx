@@ -6,6 +6,12 @@ import { veTodoElDespacho, puedeVerHonorarios } from '../lib/permisos'
 const DIAS_PROXIMAS = 3
 const HORAS_PROXIMAS = DIAS_PROXIMAS * 24
 
+function esAvisoDeAbono(n) {
+  const titulo = (n?.titulo || '').toLowerCase()
+  const mensaje = (n?.mensaje || '').toLowerCase()
+  return titulo.includes('abono') || mensaje.startsWith('abono de')
+}
+
 /**
  * Crea notificaciones in-app para abogado y clientes del caso
  * cuando se agenda/actualiza una audiencia.
@@ -119,13 +125,14 @@ export default function NotificacionesCampana({ userProfile, onIrAudiencias, onI
         .from('notifications')
         .select('*')
         .eq('user_id', userProfile.id)
+        .not('titulo', 'ilike', '%abono%')
         .order('creado_en', { ascending: false })
         .limit(30),
       cargarProximasAudiencias(userProfile),
       cargarProximosHonorarios(userProfile),
     ])
 
-    setItems(notifs || [])
+    setItems((notifs || []).filter(n => !esAvisoDeAbono(n)))
     setProximas([...(honorariosRes || []), ...(audienciasRes || [])])
     setLoading(false)
   }
