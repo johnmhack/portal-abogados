@@ -4,7 +4,7 @@ import logo from '../assets/LOGO_RUBY_RAMOS_SIMBOLO.svg'
 import {
   LayoutDashboard, Briefcase, FileText, Calendar, User,
   LogOut, Menu, X, CheckCircle, Clock, Loader, XCircle, Download, TrendingUp,
-  Phone, Mail, MapPin, Landmark
+  Phone, Mail, MapPin
 } from 'lucide-react'
 import NotificacionesCampana from '../components/NotificacionesCampana'
 import FormularioPassword from '../components/FormularioPassword'
@@ -275,24 +275,30 @@ function PerfilCliente({ session, userProfile, casos }) {
           <>
             <div style={styles.perfilCabeza}>
               <div style={styles.perfilAvatar}>{iniciales || '?'}</div>
-              <div>
-                <h2 style={styles.perfilNombre}>{nombre || 'Cliente'}</h2>
-                <p style={styles.perfilTipo}>{userProfile?.client_id ? tipo : 'Cuenta sin ficha vinculada'}</p>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={styles.perfilTope}>
+                  <h2 style={styles.perfilNombre}>{nombre || 'Cliente'}</h2>
+                  <span style={{
+                    ...styles.badge,
+                    backgroundColor: (ficha?.tipo_persona === 'juridica' ? '#0984e3' : '#00b894') + '18',
+                    color: ficha?.tipo_persona === 'juridica' ? '#0984e3' : '#00b894',
+                  }}>
+                    {userProfile?.client_id ? tipo : 'Sin ficha'}
+                  </span>
+                </div>
+                <p style={styles.perfilDoc}>Doc: {ficha?.documento?.trim() || 'Sin registrar'}</p>
+                <div style={styles.perfilDetalles}>
+                  {datos.filter((dato) => dato.etiqueta !== 'Documento').map((dato) => {
+                    const Icono = dato.icono
+                    return (
+                      <div key={dato.etiqueta} style={styles.perfilDetalle}>
+                        <Icono size={13} color="#8b949e" />
+                        <span style={styles.perfilDetalleTexto}>{dato.valor?.trim() || 'Sin registrar'}</span>
+                      </div>
+                    )
+                  })}
+                </div>
               </div>
-            </div>
-            <div style={styles.perfilDatos}>
-              {datos.map((dato) => {
-                const Icono = dato.icono
-                return (
-                  <div key={dato.etiqueta} style={styles.perfilDato}>
-                    <Icono size={16} color="#c9a84c" />
-                    <div>
-                      <p style={styles.perfilDatoEtiqueta}>{dato.etiqueta}</p>
-                      <p style={styles.perfilDatoValor}>{dato.valor?.trim() || 'Sin registrar'}</p>
-                    </div>
-                  </div>
-                )
-              })}
             </div>
             <p style={styles.perfilNota}>
               Estos datos los lleva el despacho. Si alguno está mal, escríbeles para corregirlo.
@@ -321,42 +327,49 @@ function DatosProceso({ caso }) {
   const demandantes = partes.filter((p) => p.calidad === 'demandante')
   const demandados = partes.filter((p) => p.calidad === 'demandado')
   const ciudad = ficha.ciudad || caso.ciudad
+  const apertura = caso.fecha_apertura
+    ? new Date(caso.fecha_apertura).toLocaleDateString('es-CO')
+    : null
+  const meta = [
+    { etiqueta: 'Abogado', valor: ficha.abogado },
+    { etiqueta: 'Juzgado', valor: ficha.juzgado },
+    { etiqueta: 'Ciudad', valor: ciudad },
+    { etiqueta: 'Apertura', valor: apertura },
+  ]
 
   return (
-    <div style={styles.panel}>
-      <p style={styles.perfilEtiqueta}>Tu proceso</p>
-      <div style={styles.casoTop}>
-        <h2 style={styles.perfilNombre}>{caso.titulo}</h2>
-        <span style={{
-          ...styles.badge,
-          backgroundColor: (STATUS_COLOR[caso.status] || '#636e72') + '20',
-          color: STATUS_COLOR[caso.status] || '#636e72',
-        }}>
-          {caso.status?.replace('_', ' ')}
-        </span>
+    <div style={styles.procesoBloque}>
+      <div style={styles.procesoHeader}>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={styles.procesoTope}>
+            <span style={{
+              ...styles.badge,
+              backgroundColor: (STATUS_COLOR[caso.status] || '#636e72') + '18',
+              color: STATUS_COLOR[caso.status] || '#636e72',
+            }}>
+              {caso.status?.replace('_', ' ')}
+            </span>
+            {caso.numero_radicado && <span style={styles.radicado}>{caso.numero_radicado}</span>}
+          </div>
+          <h2 style={styles.procesoTitulo}>{caso.titulo}</h2>
+          {caso.descripcion && <p style={styles.casoDesc}>{caso.descripcion}</p>}
+        </div>
+        <div style={styles.procesoMeta}>
+          {meta.map((item) => (
+            <div key={item.etiqueta} style={styles.procesoMetaItem}>
+              <span style={styles.procesoMetaLabel}>{item.etiqueta}</span>
+              <span style={styles.procesoMetaValor}>{item.valor?.trim?.() ? item.valor : '—'}</span>
+            </div>
+          ))}
+        </div>
       </div>
-      {caso.numero_radicado && <p style={{ ...styles.radicado, margin: '0 0 14px' }}>Radicado {caso.numero_radicado}</p>}
-      {caso.descripcion && <p style={{ ...styles.casoDesc, marginBottom: '14px' }}>{caso.descripcion}</p>}
-      <div style={styles.procesoGrid}>
-        <DatoProceso icono={User} etiqueta="Abogado" valor={ficha.abogado} />
-        <DatoProceso icono={Landmark} etiqueta="Juzgado" valor={ficha.juzgado} />
-        <DatoProceso icono={MapPin} etiqueta="Ciudad" valor={ciudad} />
-      </div>
-      <div style={styles.partesGrid}>
-        <ListaPartes titulo="Demandantes" color="#6c5ce7" lista={demandantes} />
-        <ListaPartes titulo="Demandados" color="#e17055" lista={demandados} />
-      </div>
-    </div>
-  )
-}
 
-function DatoProceso({ icono: Icono, etiqueta, valor }) {
-  return (
-    <div style={styles.perfilDato}>
-      <Icono size={16} color="#c9a84c" />
-      <div>
-        <p style={styles.perfilDatoEtiqueta}>{etiqueta}</p>
-        <p style={styles.perfilDatoValor}>{valor?.trim?.() ? valor : (valor || 'Sin registrar')}</p>
+      <div style={styles.partesCaja}>
+        <h3 style={styles.partesTitulo}>Partes del proceso</h3>
+        <div style={styles.partesCols}>
+          <ListaPartes titulo="Demandantes" color="#6c5ce7" lista={demandantes} />
+          <ListaPartes titulo="Demandados" color="#e17055" lista={demandados} />
+        </div>
       </div>
     </div>
   )
@@ -364,10 +377,10 @@ function DatoProceso({ icono: Icono, etiqueta, valor }) {
 
 function ListaPartes({ titulo, color, lista }) {
   return (
-    <div>
-      <p style={{ margin: '0 0 8px', fontSize: '12px', fontWeight: 700, color, textTransform: 'uppercase' }}>{titulo}</p>
+    <div style={styles.partesCol}>
+      <p style={{ ...styles.partesColTitulo, color }}>{titulo}</p>
       {lista.length === 0 ? (
-        <p style={{ margin: 0, fontSize: '13px', color: '#b2bec3' }}>Sin registrar</p>
+        <p style={styles.partesVacio}>Ninguno</p>
       ) : lista.map((parte, i) => (
         <p key={`${parte.nombre}-${i}`} style={styles.parteNombre}>
           {parte.nombre}
@@ -773,23 +786,46 @@ const styles = {
   },
   perfilGrid: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '16px', alignItems: 'start' },
   perfilEtiqueta: { margin: '0 0 14px', fontSize: '12px', color: '#c9a84c', fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase' },
-  perfilCabeza: { display: 'flex', alignItems: 'center', gap: '14px', marginBottom: '18px' },
+  perfilCabeza: { display: 'flex', alignItems: 'flex-start', gap: '14px' },
   perfilAvatar: {
-    width: '56px', height: '56px', borderRadius: '50%', backgroundColor: 'rgba(201,168,76,0.12)',
-    color: '#9a7209', display: 'flex', alignItems: 'center', justifyContent: 'center',
-    fontWeight: 700, fontSize: '18px', border: '2px solid #c9a84c', flexShrink: 0,
+    width: '48px', height: '48px', borderRadius: '50%', backgroundColor: '#1a1a2e',
+    color: '#c9a84c', display: 'flex', alignItems: 'center', justifyContent: 'center',
+    fontWeight: 700, fontSize: '15px', border: '2px solid rgba(201,168,76,0.35)', flexShrink: 0,
   },
-  perfilNombre: { margin: 0, fontSize: '20px', color: '#1a1a2e' },
-  perfilTipo: { margin: '4px 0 0', fontSize: '13px', color: '#636e72' },
-  perfilDatos: { display: 'flex', flexDirection: 'column', gap: '12px' },
-  perfilDato: { display: 'flex', alignItems: 'flex-start', gap: '10px' },
-  perfilDatoEtiqueta: { margin: 0, fontSize: '11px', fontWeight: 700, color: '#b2bec3', textTransform: 'uppercase' },
-  perfilDatoValor: { margin: '2px 0 0', fontSize: '14px', color: '#1a1a2e' },
+  perfilTope: { display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' },
+  perfilNombre: { margin: 0, fontSize: '18px', color: '#1a1a2e' },
+  perfilDoc: { fontSize: '12px', color: '#8b949e', margin: '4px 0 8px', fontWeight: 500 },
+  perfilDetalles: { display: 'flex', alignItems: 'center', gap: '14px', flexWrap: 'wrap' },
+  perfilDetalle: { display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0 },
+  perfilDetalleTexto: { fontSize: '13px', color: '#636e72' },
   perfilNota: { margin: '16px 0 0', fontSize: '13px', color: '#636e72', lineHeight: 1.5 },
-  procesoGrid: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '14px', marginBottom: '18px' },
-  partesGrid: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '16px', paddingTop: '14px', borderTop: '1px solid #eef0f3' },
-  parteNombre: { margin: '0 0 6px', fontSize: '14px', color: '#1a1a2e', display: 'flex', alignItems: 'center', gap: '8px' },
-  parteTu: { fontSize: '11px', fontWeight: 700, color: '#9a7209', backgroundColor: 'rgba(201,168,76,0.15)', borderRadius: '20px', padding: '2px 8px' },
+  procesoBloque: { display: 'flex', flexDirection: 'column', gap: '16px' },
+  procesoHeader: {
+    backgroundColor: '#fff', borderRadius: '14px', padding: '22px 24px',
+    boxShadow: '0 2px 10px rgba(26,26,46,0.06)', border: '1px solid #eef0f3',
+    display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '24px', flexWrap: 'wrap',
+  },
+  procesoTope: { display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '10px', flexWrap: 'wrap' },
+  procesoTitulo: { fontSize: '24px', fontWeight: 700, color: '#1a1a2e', margin: '0 0 8px', letterSpacing: '-0.02em', lineHeight: 1.25 },
+  procesoMeta: {
+    display: 'grid', gridTemplateColumns: 'repeat(2, minmax(140px, 1fr))', gap: '14px 20px',
+    backgroundColor: '#f8f9fb', borderRadius: '12px', padding: '14px 16px', border: '1px solid #eef0f3',
+    flexShrink: 0, minWidth: '280px',
+  },
+  procesoMetaItem: { display: 'flex', flexDirection: 'column', gap: '4px' },
+  procesoMetaLabel: { fontSize: '10px', color: '#8b949e', textTransform: 'uppercase', fontWeight: 700, letterSpacing: '0.04em' },
+  procesoMetaValor: { fontSize: '13px', fontWeight: 600, color: '#1a1a2e' },
+  partesCaja: {
+    backgroundColor: '#fff', borderRadius: '14px', padding: '20px',
+    border: '1px solid #eef0f3', boxShadow: '0 2px 10px rgba(26,26,46,0.06)',
+  },
+  partesTitulo: { fontSize: '15px', fontWeight: 700, color: '#1a1a2e', margin: '0 0 14px' },
+  partesCols: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '16px' },
+  partesCol: { backgroundColor: '#f8f9fa', borderRadius: '10px', padding: '12px' },
+  partesColTitulo: { fontSize: '12px', fontWeight: 700, textTransform: 'uppercase', margin: '0 0 10px', letterSpacing: '0.04em' },
+  partesVacio: { fontSize: '13px', color: '#b2bec3', margin: 0 },
+  parteNombre: { margin: '0 0 8px', fontSize: '13px', fontWeight: 600, color: '#1a1a2e', display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' },
+  parteTu: { fontSize: '10px', fontWeight: 700, color: '#c9a84c', backgroundColor: 'rgba(201,168,76,0.15)', borderRadius: '10px', padding: '2px 6px' },
   progresoBox: { backgroundColor: '#f8f9fa', borderRadius: '10px', padding: '16px', marginBottom: '20px' },
   empty: { display: 'flex', flexDirection: 'column', alignItems: 'center', padding: '40px' },
   etapaRow: { display: 'flex', gap: '14px', alignItems: 'flex-start', marginBottom: '12px' },
