@@ -99,7 +99,11 @@ function notasPropiasEtapa(etapa) {
 
 function entradasDelCaso(eventos, tareasLista, etapasLista, audienciasPasadas) {
   const nombreEtapa = {}
-  etapasLista.forEach((e) => { nombreEtapa[e.id] = e.nombre })
+  const fechaEtapa = {}
+  etapasLista.forEach((e) => {
+    nombreEtapa[e.id] = e.nombre
+    fechaEtapa[e.id] = e.fecha || null
+  })
   const items = []
 
   const tareasPorEtapa = {}
@@ -142,7 +146,7 @@ function entradasDelCaso(eventos, tareasLista, etapasLista, audienciasPasadas) {
     if (!titulo) return
     items.push({
       id: `task-${t.id}`,
-      fecha: t.fecha_completado || t.creado_en || null,
+      fecha: (t.stage_id && fechaEtapa[t.stage_id]) || null,
       orden: 0,
       titulo,
       etiqueta: (t.stage_id && nombreEtapa[t.stage_id]) || 'Tarea',
