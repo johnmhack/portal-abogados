@@ -4,13 +4,14 @@ import { Plus, Search, Briefcase, X } from 'lucide-react'
 import DetalleCaso from './DetalleCaso'
 import { veTodoElDespacho } from '../lib/permisos'
 
-export default function Casos({ session, userProfile, casoInicialId = null, tabInicial = null, onLimpiarCasoInicial }) {
+export default function Casos({ session, userProfile, casoInicialId = null, tabInicial = null, focoInicial = null, onLimpiarCasoInicial }) {
   const [casos, setCasos] = useState([])
   const [clientes, setClientes] = useState([])
   const [loading, setLoading] = useState(true)
   const [busqueda, setBusqueda] = useState('')
   const [modalOpen, setModalOpen] = useState(false)
   const [casoSeleccionado, setCasoSeleccionado] = useState(casoInicialId || null)
+  const [focoGuardado, setFocoGuardado] = useState(focoInicial || null)
   const [procesosTypes, setProcesosTypes] = useState([])
   const [juzgados, setJuzgados] = useState([])
   const [nuevoJuzgadoNombre, setNuevoJuzgadoNombre] = useState('')
@@ -32,6 +33,7 @@ export default function Casos({ session, userProfile, casoInicialId = null, tabI
   useEffect(() => {
     if (casoInicialId) {
       setCasoSeleccionado(casoInicialId)
+      setFocoGuardado(focoInicial || null)
       onLimpiarCasoInicial?.()
     }
   }, [casoInicialId])
@@ -227,7 +229,8 @@ export default function Casos({ session, userProfile, casoInicialId = null, tabI
       <DetalleCaso
         casoId={casoSeleccionado}
         userProfile={userProfile}
-        tabInicial={tabInicial}
+        tabInicial={focoGuardado?.tab || tabInicial}
+        foco={focoGuardado}
         onBack={() => setCasoSeleccionado(null)}
       />
     )

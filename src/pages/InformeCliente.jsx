@@ -189,7 +189,7 @@ function entradasDelCaso(eventos, tareasLista, etapasLista, audienciasPasadas) {
   })
 }
 
-export default function InformeCliente({ casoId, onClose }) {
+export default function InformeCliente({ casoId, autorId = null, onClose }) {
   const [caso, setCaso] = useState(null)
   const [etapas, setEtapas] = useState([])
   const [tareas, setTareas] = useState([])
@@ -601,6 +601,7 @@ export default function InformeCliente({ casoId, onClose }) {
       nombre: listo.archivo,
       tipo_documento: 'application/pdf',
       url: path,
+      creado_por: autorId,
     })
     let doc = Array.isArray(data) ? data[0] : data
     if (dbErr || !doc?.id) {

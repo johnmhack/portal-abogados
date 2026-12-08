@@ -13,6 +13,7 @@ import Audiencias from './Audiencias'
 import Honorarios from './Honorarios'
 import Juzgados from './Juzgados'
 import Estadisticas from './Estadisticas'
+import Historial from './Historial'
 import NotificacionesCampana from '../components/NotificacionesCampana'
 import InformeAbogado from './InformeAbogado'
 import { veEstadisticas, ROLES_ASIGNABLES_CASO, etiquetaRolAsignacion } from '../lib/permisos'
@@ -47,6 +48,7 @@ export default function DashboardAdmin({ session, userProfile }) {
   const [sidebarOpen, setSidebarOpen] = useState(true)
   const [casoInicialId, setCasoInicialId] = useState(null)
   const [tabCasoInicial, setTabCasoInicial] = useState(null)
+  const [focoCaso, setFocoCaso] = useState(null)
   const [activePage, setActivePage] = useState(() => {
     const guardada = sessionStorage.getItem('sar_admin_page') || 'dashboard'
     if (guardada === 'estadisticas' && !veEstadisticas(userProfile?.rol)) return 'dashboard'
@@ -64,6 +66,7 @@ export default function DashboardAdmin({ session, userProfile }) {
     { id: 'dashboard', label: 'Inicio', icon: LayoutDashboard },
     ...(puedeVerEstadisticas ? [{ id: 'estadisticas', label: 'Estadísticas', icon: ChartColumn }] : []),
     { id: 'casos', label: 'Casos', icon: Briefcase },
+    { id: 'historial', label: 'Historial', icon: ClipboardList },
     { id: 'asignar', label: 'Asignar casos', icon: UserCheck },
     { id: 'abogados', label: 'Equipo', icon: UserCheck },
     { id: 'clientes', label: 'Clientes', icon: Users },
@@ -82,6 +85,7 @@ export default function DashboardAdmin({ session, userProfile }) {
   const pageSubtitles = {
     estadisticas: 'Indicadores y gráficas del despacho',
     casos: 'Expedientes y seguimiento',
+    historial: 'Quién cargó tareas y archivos, y quién no',
     asignar: 'Asignar abogados a cada caso',
     abogados: 'Equipo del despacho y contratos SAR',
     clientes: 'Directorio del despacho',
@@ -186,6 +190,7 @@ export default function DashboardAdmin({ session, userProfile }) {
               onIrAudiencias={() => setActivePage('audiencias')}
               onIrHonorarios={() => setActivePage('honorarios')}
               onAbrirCaso={(id) => {
+                setFocoCaso(null)
                 setCasoInicialId(id)
                 setTabCasoInicial(null)
                 setActivePage('casos')
@@ -205,6 +210,7 @@ export default function DashboardAdmin({ session, userProfile }) {
           {activePage === 'estadisticas' && (
             <Estadisticas
               onAbrirCaso={(id) => {
+                setFocoCaso(null)
                 setCasoInicialId(id)
                 setTabCasoInicial(null)
                 setActivePage('casos')
@@ -217,9 +223,22 @@ export default function DashboardAdmin({ session, userProfile }) {
               userProfile={userProfile}
               casoInicialId={casoInicialId}
               tabInicial={tabCasoInicial}
+              focoInicial={focoCaso}
               onLimpiarCasoInicial={() => {
                 setCasoInicialId(null)
                 setTabCasoInicial(null)
+                setFocoCaso(null)
+              }}
+            />
+          )}
+          {activePage === 'historial' && (
+            <Historial
+              onAbrirCaso={(destino) => {
+                const foco = destino?.casoId ? destino : { casoId: destino }
+                setFocoCaso(foco.tab ? foco : null)
+                setCasoInicialId(foco.casoId)
+                setTabCasoInicial(foco.tab || null)
+                setActivePage('casos')
               }}
             />
           )}
@@ -238,6 +257,7 @@ export default function DashboardAdmin({ session, userProfile }) {
           {activePage === 'honorarios' && (
             <Honorarios
               onAbrirCaso={(id) => {
+                setFocoCaso(null)
                 setCasoInicialId(id)
                 setTabCasoInicial('honorarios')
                 setActivePage('casos')

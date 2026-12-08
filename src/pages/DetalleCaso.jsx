@@ -6,7 +6,7 @@ import InformeCliente from './InformeCliente'
 import HonorariosTab from './HonorariosTab'
 import PartesCaso from '../components/PartesCaso'
 import { puedeEliminar, veContactoCliente, puedeEditarCaso, casoConCandado, veTodoElDespacho, puedeVerHonorarios } from '../lib/permisos'
-import { insertarDocumento } from '../lib/documentos'
+import { insertarDocumento, insertarTarea } from '../lib/documentos'
 
 function isoHoy() {
   const d = new Date()
@@ -25,6 +25,38 @@ function terminoYaEnviado(registro) {
   const fecha = String(registro?.fecha_termino || '').slice(0, 10)
   const alta = String(registro?.aviso_alta_para || '').slice(0, 10)
   return !!fecha && alta === fecha
+}
+
+function tabPedido(foco, tabInicial, veHonorarios) {
+  const pedido = foco?.tab || tabInicial
+  if (pedido === 'honorarios' && !veHonorarios) return 'eventos'
+  if (['eventos', 'etapas', 'tareas', 'documentos', 'honorarios'].includes(pedido)) return pedido
+  return 'eventos'
+}
+
+function marcaFoco(activo) {
+  if (!activo) return {}
+  return { outline: '2px solid #c9a84c', backgroundColor: '#c9a84c22', borderRadius: '10px' }
+}
+
+function idFoco(foco) {
+  if (!foco) return null
+  if (foco.docId) return `historial-doc-${foco.docId}`
+  if (foco.taskId) return `historial-tarea-${foco.taskId}`
+  if (foco.stageId) return `historial-etapa-${foco.stageId}`
+  return null
+}
+
+function useIrAlFoco(foco, listo) {
+  useEffect(() => {
+    if (!foco || !listo) return undefined
+    const id = idFoco(foco)
+    if (!id) return undefined
+    const timer = setTimeout(() => {
+      document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    }, 160)
+    return () => clearTimeout(timer)
+  }, [foco, listo])
 }
 
 function textoTermino(fecha) {
@@ -67,12 +99,10 @@ async function pedirAvisoTermino({ casoId, registro, clase, tabla }) {
   alert(`Aviso enviado a ${res?.sent_to || 'los destinatarios'}${n ? ` con ${n} PDF` : ''}.`)
 }
 
-export default function DetalleCaso({ casoId, onBack, userProfile, tabInicial = null }) {
+export default function DetalleCaso({ casoId, onBack, userProfile, tabInicial = null, foco = null }) {
   const [caso, setCaso] = useState(null)
   const veHonorarios = puedeVerHonorarios(userProfile?.rol)
-  const [tab, setTab] = useState(
-    tabInicial === 'honorarios' && veHonorarios ? 'honorarios' : 'eventos'
-  )
+  const [tab, setTab] = useState(() => tabPedido(foco, tabInicial, veHonorarios))
   const [mostrarInforme, setMostrarInforme] = useState(false)
   const [modalEditar, setModalEditar] = useState(false)
   const [clientes, setClientes] = useState([])
@@ -90,6 +120,10 @@ export default function DetalleCaso({ casoId, onBack, userProfile, tabInicial = 
   const puedeBorrar = puedeEliminar(userProfile?.rol)
 
   useEffect(() => { fetchCaso() }, [casoId])
+
+  useEffect(() => {
+    setTab(tabPedido(foco, tabInicial, veHonorarios))
+  }, [casoId, foco, tabInicial, veHonorarios])
 
   useEffect(() => {
     supabase.from('clients').select('id, nombre, apellido').order('nombre').order('apellido').then(({ data }) => {
@@ -268,7 +302,9 @@ export default function DetalleCaso({ casoId, onBack, userProfile, tabInicial = 
         </div>
       </div>
 
-      {mostrarInforme && <InformeCliente casoId={casoId} onClose={() => setMostrarInforme(false)} />}
+      {mostrarInforme && (
+        <InformeCliente casoId={casoId} autorId={userProfile?.id} onClose={() => setMostrarInforme(false)} />
+      )}
 
       {/* HEADER CASO */}
       <div style={styles.casoHeader}>
@@ -471,9 +507,9 @@ export default function DetalleCaso({ casoId, onBack, userProfile, tabInicial = 
 
       {/* CONTENIDO */}
       {tab === 'eventos' && <EventosTab casoId={casoId} puedeEditar={puedeEditar} />}
-      {tab === 'etapas' && <EtapasTab casoId={casoId} puedeBorrar={puedeBorrar && puedeEditar} puedeEditar={puedeEditar} />}
-      {tab === 'tareas' && <TareasTab casoId={casoId} puedeBorrar={puedeBorrar && puedeEditar} puedeEditar={puedeEditar} />}
-      {tab === 'documentos' && <DocumentosTab casoId={casoId} puedeBorrar={puedeBorrar && puedeEditar} puedeEditar={puedeEditar} />}
+      {tab === 'etapas' && <EtapasTab casoId={casoId} autorId={userProfile?.id} foco={foco} puedeBorrar={puedeBorrar && puedeEditar} puedeEditar={puedeEditar} />}
+      {tab === 'tareas' && <TareasTab casoId={casoId} autorId={userProfile?.id} foco={foco} puedeBorrar={puedeBorrar && puedeEditar} puedeEditar={puedeEditar} />}
+      {tab === 'documentos' && <DocumentosTab casoId={casoId} autorId={userProfile?.id} foco={foco} puedeBorrar={puedeBorrar && puedeEditar} puedeEditar={puedeEditar} />}
       {tab === 'honorarios' && veHonorarios && (
         <HonorariosTab
           casoId={casoId}
@@ -540,12 +576,12 @@ function EventosTab({ casoId, puedeEditar = true }) {
 }
 
 // ── ETAPAS ──
-function EtapasTab({ casoId, puedeBorrar = true, puedeEditar = true }) {
+function EtapasTab({ casoId, autorId = null, foco = null, puedeBorrar = true, puedeEditar = true }) {
   const [etapas, setEtapas] = useState([])
   const [docsPorEtapa, setDocsPorEtapa] = useState({})
   const [docsPorTarea, setDocsPorTarea] = useState({})
   const [tareasPorEtapa, setTareasPorEtapa] = useState({})
-  const [expandida, setExpandida] = useState(null)
+  const [expandida, setExpandida] = useState(foco?.tab === 'etapas' ? foco.stageId || null : null)
   const [modalNueva, setModalNueva] = useState(false)
   const [nueva, setNueva] = useState({ nombre: '', notas: '' })
   const [nuevaTarea, setNuevaTarea] = useState({})
@@ -566,6 +602,10 @@ function EtapasTab({ casoId, puedeBorrar = true, puedeEditar = true }) {
   const arrastreRef = useRef(null)
 
   useEffect(() => { fetchTodo() }, [casoId])
+  useEffect(() => {
+    if (foco?.tab === 'etapas' && foco.stageId) setExpandida(foco.stageId)
+  }, [foco])
+  useIrAlFoco(foco?.tab === 'etapas' ? foco : null, etapas.length > 0 && (!foco?.stageId || expandida === foco.stageId))
   useEffect(() => () => { if (vistaDoc?.url) URL.revokeObjectURL(vistaDoc.url) }, [vistaDoc])
 
   const fetchTodo = async () => {
@@ -749,7 +789,8 @@ function EtapasTab({ casoId, puedeBorrar = true, puedeEditar = true }) {
         stage_id: stageId,
         nombre: file.name,
         tipo_documento: file.type,
-        url: path
+        url: path,
+        creado_por: autorId,
       })
       if (dbError) alert('No se pudo guardar el documento: ' + dbError.message)
       await fetchTodo()
@@ -771,7 +812,8 @@ function EtapasTab({ casoId, puedeBorrar = true, puedeEditar = true }) {
         task_id: taskId,
         nombre: file.name,
         tipo_documento: file.type,
-        url: path
+        url: path,
+        creado_por: autorId,
       })
       if (dbError) {
         alert('Ejecuta en Supabase el SQL documents_task_id.sql.\n' + dbError.message)
@@ -913,12 +955,13 @@ function EtapasTab({ casoId, puedeBorrar = true, puedeEditar = true }) {
     const titulo = (nuevaTarea[stageId] || '').trim()
     if (!titulo) return
     const fecha = terminoNuevaTarea[stageId] || null
-    const { error } = await supabase.from('tasks').insert([{
+    const { error } = await insertarTarea({
       case_id: casoId,
       stage_id: stageId,
       titulo,
       fecha_termino: fecha,
-    }])
+      creado_por: autorId,
+    })
     if (error) {
       alert('No se pudo crear la tarea: ' + error.message)
       return
@@ -1015,8 +1058,10 @@ function EtapasTab({ casoId, puedeBorrar = true, puedeEditar = true }) {
           return (
             <div
               key={etapa.id}
+              id={`historial-etapa-${etapa.id}`}
               style={{
                 ...styles.etapaCard,
+                ...marcaFoco(foco?.tab === 'etapas' && !foco.taskId && !foco.docId && foco.stageId === etapa.id),
                 opacity: esArrastre ? 0.45 : 1,
                 border: esDestino ? '1px solid #c9a84c' : '1px solid #eef0f3',
               }}
@@ -1239,7 +1284,11 @@ function EtapasTab({ casoId, puedeBorrar = true, puedeEditar = true }) {
                     {tareas.map(t => {
                       const docsTarea = docsPorTarea[t.id] || []
                       return (
-                        <div key={t.id} style={styles.tareaBloque}>
+                        <div
+                          key={t.id}
+                          id={`historial-tarea-${t.id}`}
+                          style={{ ...styles.tareaBloque, ...marcaFoco(foco?.taskId === t.id && !foco.docId) }}
+                        >
                           <div style={{ ...styles.tareaCard, marginBottom: 0, padding: '8px 12px', border: 'none', backgroundColor: 'transparent' }}>
                             <input
                               type="checkbox"
@@ -1287,7 +1336,11 @@ function EtapasTab({ casoId, puedeBorrar = true, puedeEditar = true }) {
                           {docsTarea.length > 0 && (
                             <div style={styles.tareaDocsBox}>
                               {docsTarea.map(doc => (
-                                <div key={doc.id} style={styles.etapaDocRow}>
+                                <div
+                                  key={doc.id}
+                                  id={`historial-doc-${doc.id}`}
+                                  style={{ ...styles.etapaDocRow, ...marcaFoco(foco?.docId === doc.id) }}
+                                >
                                   <span style={{ fontSize: '12px', color: '#2d3436', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                                     📄 {doc.nombre}
                                   </span>
@@ -1494,7 +1547,7 @@ function EtapasTab({ casoId, puedeBorrar = true, puedeEditar = true }) {
 }
 
 // ── TAREAS ──
-function TareasTab({ casoId, puedeBorrar = true, puedeEditar = true }) {
+function TareasTab({ casoId, autorId = null, foco = null, puedeBorrar = true, puedeEditar = true }) {
   const [tareas, setTareas] = useState([])
   const [docsPorTarea, setDocsPorTarea] = useState({})
   const [nueva, setNueva] = useState('')
@@ -1504,6 +1557,7 @@ function TareasTab({ casoId, puedeBorrar = true, puedeEditar = true }) {
   const [vistaDoc, setVistaDoc] = useState(null)
 
   useEffect(() => { fetchTareas() }, [casoId])
+  useIrAlFoco(foco?.tab === 'tareas' ? foco : null, tareas.length > 0)
   useEffect(() => () => { if (vistaDoc?.url) URL.revokeObjectURL(vistaDoc.url) }, [vistaDoc])
 
   const fetchTareas = async () => {
@@ -1530,11 +1584,12 @@ function TareasTab({ casoId, puedeBorrar = true, puedeEditar = true }) {
 
   const agregar = async () => {
     if (!nueva.trim()) return
-    const { error } = await supabase.from('tasks').insert([{
+    const { error } = await insertarTarea({
       case_id: casoId,
       titulo: nueva,
       fecha_termino: terminoNueva || null,
-    }])
+      creado_por: autorId,
+    })
     if (error) {
       alert('No se pudo crear la tarea: ' + error.message)
       return
@@ -1594,7 +1649,8 @@ function TareasTab({ casoId, puedeBorrar = true, puedeEditar = true }) {
         task_id: task.id,
         nombre: file.name,
         tipo_documento: file.type,
-        url: path
+        url: path,
+        creado_por: autorId,
       })
       if (dbError) {
         alert('Ejecuta en Supabase el SQL documents_task_id.sql.\n' + dbError.message)
@@ -1643,7 +1699,11 @@ function TareasTab({ casoId, puedeBorrar = true, puedeEditar = true }) {
         tareas.map(t => {
           const docs = docsPorTarea[t.id] || []
           return (
-            <div key={t.id} style={{ ...styles.tareaBloque, opacity: t.completado ? 0.75 : 1 }}>
+            <div
+              key={t.id}
+              id={`historial-tarea-${t.id}`}
+              style={{ ...styles.tareaBloque, opacity: t.completado ? 0.75 : 1, ...marcaFoco(foco?.taskId === t.id && !foco.docId) }}
+            >
               <div style={{ ...styles.tareaCard, marginBottom: 0, border: 'none', backgroundColor: 'transparent' }}>
                 <input type="checkbox" checked={t.completado} onChange={() => puedeEditar && toggleTarea(t.id, t.completado)} disabled={!puedeEditar} style={{ cursor: puedeEditar ? 'pointer' : 'default', width: '18px', height: '18px' }} />
                 <div style={{ flex: 1 }}>
@@ -1686,7 +1746,11 @@ function TareasTab({ casoId, puedeBorrar = true, puedeEditar = true }) {
               {docs.length > 0 && (
                 <div style={styles.tareaDocsBox}>
                   {docs.map(doc => (
-                    <div key={doc.id} style={styles.etapaDocRow}>
+                    <div
+                      key={doc.id}
+                      id={`historial-doc-${doc.id}`}
+                      style={{ ...styles.etapaDocRow, ...marcaFoco(foco?.docId === doc.id) }}
+                    >
                       <span style={{ fontSize: '12px', color: '#2d3436', flex: 1 }}>📄 {doc.nombre}</span>
                       <button style={styles.btnVer} onClick={() => visualizarDoc(doc)}><Eye size={14} /> Ver</button>
                       {puedeBorrar && (
@@ -1735,7 +1799,7 @@ function TareasTab({ casoId, puedeBorrar = true, puedeEditar = true }) {
 }
 
 // ── DOCUMENTOS ──
-function DocumentosTab({ casoId, puedeBorrar = true, puedeEditar = true }) {
+function DocumentosTab({ casoId, autorId = null, foco = null, puedeBorrar = true, puedeEditar = true }) {
   const [documentos, setDocumentos] = useState([])
   const [subiendo, setSubiendo] = useState(false)
   const [vista, setVista] = useState(null)
@@ -1743,6 +1807,7 @@ function DocumentosTab({ casoId, puedeBorrar = true, puedeEditar = true }) {
   const [eliminando, setEliminando] = useState(false)
 
   useEffect(() => { fetchDocumentos() }, [casoId])
+  useIrAlFoco(foco?.tab === 'documentos' ? foco : null, documentos.length > 0)
   useEffect(() => () => { if (vista?.url) URL.revokeObjectURL(vista.url) }, [vista])
 
   const fetchDocumentos = async () => {
@@ -1757,7 +1822,13 @@ function DocumentosTab({ casoId, puedeBorrar = true, puedeEditar = true }) {
     const path = `${casoId}/${Date.now()}_${file.name}`
     const { error: uploadError } = await supabase.storage.from('documentos').upload(path, file)
     if (!uploadError) {
-      const { error: dbError } = await insertarDocumento({ case_id: casoId, nombre: file.name, tipo_documento: file.type, url: path })
+      const { error: dbError } = await insertarDocumento({
+        case_id: casoId,
+        nombre: file.name,
+        tipo_documento: file.type,
+        url: path,
+        creado_por: autorId,
+      })
       if (dbError) alert('No se pudo guardar el documento: ' + dbError.message)
       fetchDocumentos()
     }
@@ -1822,7 +1893,11 @@ function DocumentosTab({ casoId, puedeBorrar = true, puedeEditar = true }) {
         <p style={{ color: '#b2bec3', textAlign: 'center', padding: '40px' }}>No hay documentos</p>
       ) : (
         documentos.map(doc => (
-          <div key={doc.id} style={styles.docCard}>
+          <div
+            key={doc.id}
+            id={`historial-doc-${doc.id}`}
+            style={{ ...styles.docCard, ...marcaFoco(foco?.docId === doc.id) }}
+          >
             <span style={{ fontSize: '14px', color: '#2d3436' }}>📄 {doc.nombre}</span>
             <div style={{ display: 'flex', gap: '8px' }}>
               <button style={styles.btnVer} onClick={() => visualizar(doc)}><Eye size={14} /> Ver</button>
