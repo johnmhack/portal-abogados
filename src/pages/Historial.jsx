@@ -335,7 +335,7 @@ export default function Historial({ onAbrirCaso }) {
             </div>
           )}
 
-          <h2 style={s.titulo}>Detalle · {visibles.length}</h2>
+          <h2 style={s.conteo}>{visibles.length} movimiento{visibles.length === 1 ? '' : 's'} en estas fechas</h2>
           {visibles.length === 0 ? (
             <p style={s.vacio}>No hay tareas ni archivos con esa búsqueda.</p>
           ) : (
@@ -392,6 +392,7 @@ const s = {
   chipActivo: { background: '#1a1a2e', color: '#c9a84c', borderColor: '#1a1a2e' },
   select: { border: '1px solid #e6e9ef', borderRadius: '8px', padding: '7px 10px', fontSize: '13px', color: '#1a1a2e', background: '#fff' },
   titulo: { margin: '18px 0 10px', fontSize: '15px', color: '#1a1a2e' },
+  conteo: { margin: '18px 0 10px', fontSize: '15px', fontWeight: 700, color: '#9a7209' },
   grid: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: '10px' },
   tarjeta: { textAlign: 'left', background: '#fff', border: '1px solid #eef0f3', borderRadius: '12px', padding: '12px 14px', cursor: 'pointer', display: 'flex', flexDirection: 'column', gap: '4px' },
   nombre: { fontWeight: 700, color: '#1a1a2e', fontSize: '14px' },
