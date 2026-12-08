@@ -1,10 +1,10 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { supabase } from '../supabase'
 import logo from '../assets/LOGO_RUBY_RAMOS_SIMBOLO.svg'
 import {
   LayoutDashboard, Briefcase, FileText, Calendar, User,
   LogOut, Menu, X, CheckCircle, Clock, Loader, XCircle, Download, TrendingUp,
-  Phone, Mail, MapPin
+  Phone, Mail, MapPin, Eye
 } from 'lucide-react'
 import NotificacionesCampana from '../components/NotificacionesCampana'
 import FormularioPassword from '../components/FormularioPassword'
@@ -532,8 +532,14 @@ function DocumentosTab({ casoId, clientId }) {
   const [documentos, setDocumentos] = useState([])
   const [casosTitulo, setCasosTitulo] = useState({})
   const [errorCarga, setErrorCarga] = useState('')
+  const [vista, setVista] = useState(null)
+  const vistaRef = useRef(null)
 
   useEffect(() => { fetchDocumentos() }, [casoId, clientId])
+  useEffect(() => { vistaRef.current = vista }, [vista])
+  useEffect(() => () => {
+    if (vistaRef.current?.url) URL.revokeObjectURL(vistaRef.current.url)
+  }, [])
 
   const fetchDocumentos = async () => {
     setErrorCarga('')
@@ -568,20 +574,45 @@ function DocumentosTab({ casoId, clientId }) {
       setErrorCarga('No se pudieron cargar los documentos. Avisa al despacho.')
       return
     }
-    setDocumentos(data || [])
+    setDocumentos((data || []).filter((doc) => doc.visible_cliente !== false))
+  }
+
+  const abrirBlob = async (doc) => {
+    const { data, error } = await supabase.storage.from('documentos').download(doc.url)
+    if (error || !data) return null
+    return URL.createObjectURL(data)
   }
 
   const descargar = async (doc) => {
-    const { data } = await supabase.storage.from('documentos').download(doc.url)
-    if (data) {
-      const url = URL.createObjectURL(data)
-      const a = document.createElement('a')
-      a.href = url
-      a.download = doc.nombre
-      a.click()
-      URL.revokeObjectURL(url)
+    const url = await abrirBlob(doc)
+    if (!url) {
+      alert('No se pudo descargar el documento.')
+      return
     }
+    const a = document.createElement('a')
+    a.href = url
+    a.download = doc.nombre
+    a.click()
+    URL.revokeObjectURL(url)
   }
+
+  const visualizar = async (doc) => {
+    if (vista?.url) URL.revokeObjectURL(vista.url)
+    const url = await abrirBlob(doc)
+    if (!url) {
+      alert('No se pudo abrir el documento.')
+      return
+    }
+    setVista({ ...doc, url })
+  }
+
+  const cerrarVista = () => {
+    if (vista?.url) URL.revokeObjectURL(vista.url)
+    setVista(null)
+  }
+
+  const esImagen = (tipo) => tipo?.startsWith('image/')
+  const esPdf = (tipo, nombre) => tipo?.includes('pdf') || nombre?.toLowerCase().endsWith('.pdf')
 
   return (
     <div style={styles.panel}>
@@ -598,9 +629,9 @@ function DocumentosTab({ casoId, clientId }) {
       ) : (
         documentos.map(doc => (
           <div key={doc.id} style={styles.docRow}>
-            <div>
-              <p style={{ fontSize: '14px', fontWeight: '600', color: '#1a1a2e', margin: 0 }}>{doc.nombre}</p>
-              <p style={{ fontSize: '12px', color: '#8b949e', margin: '4px 0 0' }}>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <p style={styles.docNombre}>{doc.nombre}</p>
+              <p style={styles.docFecha}>
                 {doc.creado_en
                   ? new Date(doc.creado_en).toLocaleDateString('es-CO', { dateStyle: 'medium' })
                   : 'Sin fecha'}
@@ -609,11 +640,35 @@ function DocumentosTab({ casoId, clientId }) {
                   : ''}
               </p>
             </div>
-            <button style={styles.btnDescargar} onClick={() => descargar(doc)}>
-              <Download size={14} /> Descargar
-            </button>
+            <div style={styles.docAcciones}>
+              <button style={styles.btnVer} onClick={() => visualizar(doc)}>
+                <Eye size={14} /> Ver
+              </button>
+              <button style={styles.btnDescargar} onClick={() => descargar(doc)}>
+                <Download size={14} /> Descargar
+              </button>
+            </div>
           </div>
         ))
+      )}
+
+      {vista && (
+        <div style={styles.viewerBox}>
+          <div style={styles.viewerHeader}>
+            <span style={styles.docNombre}>{vista.nombre}</span>
+            <button style={styles.closeBtn} onClick={cerrarVista}><X size={18} /></button>
+          </div>
+          {esImagen(vista.tipo_documento) ? (
+            <img src={vista.url} alt={vista.nombre} style={styles.viewerImg} />
+          ) : esPdf(vista.tipo_documento, vista.nombre) ? (
+            <iframe src={vista.url} title={vista.nombre} style={styles.viewerFrame} />
+          ) : (
+            <div style={styles.viewerFallback}>
+              <p style={{ color: '#636e72', margin: '0 0 12px' }}>Vista previa no disponible para este archivo. Puedes descargarlo.</p>
+              <button style={styles.btnDescargar} onClick={() => descargar(vista)}>Descargar archivo</button>
+            </div>
+          )}
+        </div>
       )}
     </div>
   )
@@ -840,12 +895,27 @@ const styles = {
     borderRadius: '20px', fontSize: '12px', fontWeight: '600',
   },
   docRow: {
-    display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-    backgroundColor: '#f8f9fa', borderRadius: '8px', padding: '14px 16px', marginBottom: '10px', gap: '12px',
+    display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap',
+    backgroundColor: '#f8f9fb', borderRadius: '10px', padding: '14px 16px', marginBottom: '10px', gap: '12px',
+    border: '1px solid #eef0f3',
+  },
+  docNombre: { fontSize: '14px', fontWeight: 600, color: '#1a1a2e', margin: 0, wordBreak: 'break-word' },
+  docFecha: { fontSize: '12px', color: '#8b949e', margin: '4px 0 0' },
+  docAcciones: { display: 'flex', gap: '8px', alignItems: 'center', flexShrink: 0 },
+  btnVer: {
+    display: 'flex', alignItems: 'center', gap: '6px', backgroundColor: '#c9a84c20',
+    color: '#c9a84c', border: 'none', padding: '6px 14px', borderRadius: '6px',
+    cursor: 'pointer', fontWeight: 600, fontSize: '13px',
   },
   btnDescargar: {
     display: 'flex', alignItems: 'center', gap: '6px', backgroundColor: '#0984e320',
     color: '#0984e3', border: 'none', padding: '6px 14px', borderRadius: '6px',
     cursor: 'pointer', fontWeight: '600', fontSize: '13px',
   },
+  viewerBox: { marginTop: '16px', border: '1px solid #dfe6e9', borderRadius: '10px', overflow: 'hidden', backgroundColor: '#f8f9fa' },
+  viewerHeader: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', padding: '12px 16px', backgroundColor: '#fff', borderBottom: '1px solid #dfe6e9' },
+  viewerImg: { display: 'block', maxWidth: '100%', maxHeight: '70vh', margin: '0 auto', padding: '16px' },
+  viewerFrame: { width: '100%', height: '70vh', border: 'none', backgroundColor: '#fff' },
+  viewerFallback: { padding: '40px', textAlign: 'center' },
+  closeBtn: { background: 'none', border: 'none', cursor: 'pointer', color: '#636e72', flexShrink: 0 },
 }
