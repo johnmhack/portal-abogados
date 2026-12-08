@@ -459,19 +459,88 @@ function CasoView({ caso, casos }) {
   )
 }
 
+function fechaEtapa(fecha) {
+  if (!fecha) return ''
+  return new Date(`${String(fecha).slice(0, 10)}T12:00:00`).toLocaleDateString('es-CO')
+}
+
+function diasHastaTermino(fecha) {
+  if (!fecha) return null
+  const [y, m, d] = String(fecha).slice(0, 10).split('-').map(Number)
+  const hoy = new Date()
+  const hoyIso = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Bogota' }).format(hoy)
+  const [hy, hm, hd] = hoyIso.split('-').map(Number)
+  return Math.round((Date.UTC(y, m - 1, d) - Date.UTC(hy, hm - 1, hd)) / 86400000)
+}
+
+function terminoAvisado(etapa) {
+  const fecha = String(etapa?.fecha_termino || '').slice(0, 10)
+  const alta = String(etapa?.aviso_alta_para || '').slice(0, 10)
+  return !!fecha && alta === fecha
+}
+
+function textoTerminoCliente(fecha) {
+  const dias = diasHastaTermino(fecha)
+  if (dias == null) return { texto: '', color: '#636e72' }
+  if (dias < 0) return { texto: 'Vencido', color: '#636e72' }
+  if (dias === 0) return { texto: 'Vence hoy', color: '#d63031' }
+  if (dias === 1) return { texto: 'Vence mañana', color: '#e17055' }
+  return { texto: `Vence en ${dias} días`, color: '#9a7209' }
+}
+
 function ProcesoTab({ casoId }) {
   const [etapas, setEtapas] = useState([])
+  const [docsPorEtapa, setDocsPorEtapa] = useState({})
+  const [vista, setVista] = useState(null)
+  const vistaRef = useRef(null)
 
   useEffect(() => { fetchEtapas() }, [casoId])
+  useEffect(() => { vistaRef.current = vista }, [vista])
+  useEffect(() => () => {
+    if (vistaRef.current?.url) URL.revokeObjectURL(vistaRef.current.url)
+  }, [])
 
   const fetchEtapas = async () => {
-    const { data } = await supabase
-      .from('case_stages')
-      .select('*')
-      .eq('case_id', casoId)
-      .order('orden', { ascending: true })
+    const [{ data }, docsRes] = await Promise.all([
+      supabase
+        .from('case_stages')
+        .select('*')
+        .eq('case_id', casoId)
+        .order('orden', { ascending: true }),
+      supabase
+        .from('documents')
+        .select('id, nombre, url, tipo_documento, stage_id, visible_cliente')
+        .eq('case_id', casoId)
+        .not('stage_id', 'is', null)
+        .order('creado_en', { ascending: true }),
+    ])
     setEtapas(data || [])
+    const grupos = {}
+    for (const doc of docsRes.data || []) {
+      if (doc.visible_cliente === false || !doc.stage_id) continue
+      if (!grupos[doc.stage_id]) grupos[doc.stage_id] = []
+      grupos[doc.stage_id].push(doc)
+    }
+    setDocsPorEtapa(grupos)
   }
+
+  const visualizar = async (doc) => {
+    if (vista?.url) URL.revokeObjectURL(vista.url)
+    const { data, error } = await supabase.storage.from('documentos').download(doc.url)
+    if (error || !data) {
+      alert('No se pudo abrir el documento.')
+      return
+    }
+    setVista({ ...doc, url: URL.createObjectURL(data) })
+  }
+
+  const cerrarVista = () => {
+    if (vista?.url) URL.revokeObjectURL(vista.url)
+    setVista(null)
+  }
+
+  const esImagen = (tipo) => tipo?.startsWith('image/')
+  const esPdf = (tipo, nombre) => tipo?.includes('pdf') || nombre?.toLowerCase().endsWith('.pdf')
 
   const completadas = etapas.filter(e => e.estado === 'completado').length
   const progreso = etapas.length > 0 ? Math.round((completadas / etapas.length) * 100) : 0
@@ -505,25 +574,70 @@ function ProcesoTab({ casoId }) {
           <p style={{ color: '#b2bec3', marginTop: '12px' }}>Las etapas de tu caso aparecerán aquí</p>
         </div>
       ) : (
-        etapas.map((etapa, i) => (
-          <div key={etapa.id} style={styles.etapaRow}>
-            <div style={{ ...styles.etapaNum, backgroundColor: etapa.estado === 'completado' ? '#00b894' : '#1a1a2e' }}>{i + 1}</div>
-            <div style={styles.etapaInfo}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontSize: '14px', fontWeight: '600', color: '#1a1a2e' }}>{etapa.nombre}</span>
-                <span style={{ ...styles.estadoBadge, backgroundColor: estadoColor[etapa.estado] + '20', color: estadoColor[etapa.estado] }}>
-                  {estadoIcono[etapa.estado]} {estadoLabel[etapa.estado]}
-                </span>
+        etapas.map((etapa, i) => {
+          const docs = docsPorEtapa[etapa.id] || []
+          const termino = terminoAvisado(etapa) ? textoTerminoCliente(etapa.fecha_termino) : null
+          return (
+            <div key={etapa.id} style={styles.etapaRow}>
+              <div style={{ ...styles.etapaNum, backgroundColor: etapa.estado === 'completado' ? '#00b894' : '#1a1a2e' }}>{i + 1}</div>
+              <div style={styles.etapaInfo}>
+                <div style={styles.etapaCabeza}>
+                  <span style={{ fontSize: '14px', fontWeight: '600', color: '#1a1a2e' }}>{etapa.nombre}</span>
+                  <span style={{ ...styles.estadoBadge, backgroundColor: estadoColor[etapa.estado] + '20', color: estadoColor[etapa.estado] }}>
+                    {estadoIcono[etapa.estado]} {estadoLabel[etapa.estado]}
+                  </span>
+                </div>
+                {(etapa.fecha || termino) && (
+                  <p style={styles.etapaMeta}>
+                    {etapa.fecha ? <span>Fecha {fechaEtapa(etapa.fecha)}</span> : null}
+                    {termino ? (
+                      <span style={{ color: termino.color, fontWeight: 700 }}>
+                        Término {fechaEtapa(etapa.fecha_termino)} · {termino.texto}
+                      </span>
+                    ) : null}
+                  </p>
+                )}
+                {etapa.notas && <p style={{ fontSize: '13px', color: '#636e72', margin: '6px 0 0' }}>{etapa.notas}</p>}
+                {etapa.fecha_completado && (
+                  <p style={{ fontSize: '12px', color: '#00b894', margin: '6px 0 0' }}>
+                    Completado: {new Date(etapa.fecha_completado).toLocaleDateString('es-CO')}
+                  </p>
+                )}
+                {docs.length > 0 && (
+                  <div style={styles.etapaDocs}>
+                    {docs.map((doc) => (
+                      <div key={doc.id} style={styles.etapaDoc}>
+                        <FileText size={14} color="#c9a84c" />
+                        <span style={styles.etapaDocNombre}>{doc.nombre}</span>
+                        <button style={styles.btnVer} onClick={() => visualizar(doc)}>
+                          <Eye size={14} /> Ver
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
-              {etapa.notas && <p style={{ fontSize: '13px', color: '#636e72', marginTop: '4px' }}>{etapa.notas}</p>}
-              {etapa.fecha_completado && (
-                <p style={{ fontSize: '12px', color: '#00b894', marginTop: '4px' }}>
-                  Completado: {new Date(etapa.fecha_completado).toLocaleDateString('es-CO')}
-                </p>
-              )}
             </div>
+          )
+        })
+      )}
+
+      {vista && (
+        <div style={styles.viewerBox}>
+          <div style={styles.viewerHeader}>
+            <span style={styles.docNombre}>{vista.nombre}</span>
+            <button style={styles.closeBtn} onClick={cerrarVista}><X size={18} /></button>
           </div>
-        ))
+          {esImagen(vista.tipo_documento) ? (
+            <img src={vista.url} alt={vista.nombre} style={styles.viewerImg} />
+          ) : esPdf(vista.tipo_documento, vista.nombre) ? (
+            <iframe src={vista.url} title={vista.nombre} style={styles.viewerFrame} />
+          ) : (
+            <div style={styles.viewerFallback}>
+              <p style={{ color: '#636e72', margin: 0 }}>Vista previa no disponible para este archivo. Está en Documentos para descargarlo.</p>
+            </div>
+          )}
+        </div>
       )}
     </div>
   )
@@ -890,7 +1004,15 @@ const styles = {
     display: 'flex', alignItems: 'center', justifyContent: 'center',
     fontSize: '12px', fontWeight: '700', flexShrink: 0,
   },
-  etapaInfo: { flex: 1, backgroundColor: '#f8f9fa', borderRadius: '8px', padding: '12px 14px' },
+  etapaInfo: { flex: 1, backgroundColor: '#f8f9fa', borderRadius: '8px', padding: '12px 14px', minWidth: 0 },
+  etapaCabeza: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap' },
+  etapaMeta: { display: 'flex', flexWrap: 'wrap', gap: '8px 16px', margin: '8px 0 0', fontSize: '12px', color: '#636e72' },
+  etapaDocs: { display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '10px' },
+  etapaDoc: {
+    display: 'flex', alignItems: 'center', gap: '8px', backgroundColor: '#fff',
+    border: '1px solid #eef0f3', borderRadius: '8px', padding: '8px 10px',
+  },
+  etapaDocNombre: { flex: 1, minWidth: 0, fontSize: '13px', color: '#1a1a2e', fontWeight: 600, wordBreak: 'break-word' },
   estadoBadge: {
     display: 'flex', alignItems: 'center', gap: '4px', padding: '3px 10px',
     borderRadius: '20px', fontSize: '12px', fontWeight: '600',
