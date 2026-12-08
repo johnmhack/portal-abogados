@@ -188,7 +188,6 @@ export default function DashboardAdmin({ session, userProfile }) {
             <NotificacionesCampana
               userProfile={userProfile}
               onIrAudiencias={() => setActivePage('audiencias')}
-              onIrHonorarios={() => setActivePage('honorarios')}
               onAbrirCaso={(id) => {
                 setFocoCaso(null)
                 setCasoInicialId(id)

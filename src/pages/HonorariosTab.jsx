@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState } from 'react'
 import { supabase } from '../supabase'
 import { Plus, Trash2, FileText, Eye, Download, X } from 'lucide-react'
 import { formatearCOP, parseMonto } from '../lib/dinero'
-import { notificarHonorario } from '../components/NotificacionesCampana'
 import { esDocx, esDocAntiguo, htmlDeDocx } from '../lib/vistaWord'
 
 function hoyISO() {
@@ -106,13 +105,6 @@ export default function HonorariosTab({ casoId, puedeEditar = true, puedeBorrar 
     if (error) {
       alert('No se pudo guardar: ' + error.message)
       return
-    }
-    if (!ya?.id) {
-      await notificarHonorario({
-        caseId: casoId,
-        titulo: 'Honorarios definidos',
-        mensaje: `Se pactaron honorarios por ${formatearCOP(monto)}.`,
-      })
     }
     cargar()
   }
@@ -262,11 +254,6 @@ export default function HonorariosTab({ casoId, puedeEditar = true, puedeBorrar 
       alert('No se pudo agregar la cuota: ' + error.message)
       return
     }
-    await notificarHonorario({
-      caseId: casoId,
-      titulo: 'Cuota de honorarios',
-      mensaje: `${cuota.concepto.trim()} · ${formatearCOP(cuota.monto)}${cuota.fecha ? ` · vence ${cuota.fecha}` : ''}`,
-    })
     setCuota({ concepto: '', monto: '', fecha: '', stage_id: '' })
     cargar()
   }
