@@ -36,16 +36,26 @@ export async function adjuntarPdfsTermino(
   const adjuntos: { filename: string; content: string; content_type: string }[] = []
   const omitidos: string[] = []
   if (!registroId || (tabla !== 'tasks' && tabla !== 'case_stages')) {
-    return { adjuntos, omitidos }
+    return { adjuntos, omitidos, encontrados: 0 }
   }
 
-  let consulta = admin.from('documents').select('nombre, tipo_documento, url')
-  consulta = tabla === 'tasks'
-    ? consulta.eq('task_id', registroId)
-    : consulta.eq('stage_id', registroId).is('task_id', null)
-
-  const { data, error } = await consulta
-  if (error || !data) return { adjuntos, omitidos }
+  let data: { nombre: string | null; tipo_documento: string | null; url: string | null }[] | null = null
+  let ultimoError = ''
+  for (let intento = 0; intento < 4; intento++) {
+    const consulta = admin.from('documents').select('nombre, tipo_documento, url')
+    const filtrada = tabla === 'tasks'
+      ? consulta.eq('task_id', registroId)
+      : consulta.eq('stage_id', registroId).is('task_id', null)
+    const res = await filtrada
+    if (res.error) ultimoError = res.error.message
+    data = res.data || []
+    const hayPdf = (data || []).some((doc) => esPdfTermino(doc.nombre, doc.tipo_documento))
+    if (hayPdf || intento === 3) break
+    await new Promise((resolver) => setTimeout(resolver, 700))
+  }
+  if (!data?.length) {
+    return { adjuntos, omitidos, encontrados: 0, error: ultimoError }
+  }
 
   let total = 0
   for (const doc of data) {
@@ -54,12 +64,18 @@ export async function adjuntarPdfsTermino(
     const url = typeof doc.url === 'string' ? doc.url : ''
     if (!url || !esPdfTermino(nombre, tipo)) continue
 
+    let buffer = new Uint8Array()
     const down = await admin.storage.from('documentos').download(url)
-    if (down.error || !down.data) {
-      omitidos.push(nombre)
-      continue
+    if (!down.error && down.data) {
+      buffer = new Uint8Array(await down.data.arrayBuffer())
+    } else {
+      const firmado = await admin.storage.from('documentos').createSignedUrl(url, 120)
+      if (firmado.data?.signedUrl) {
+        const archivo = await fetch(firmado.data.signedUrl)
+        if (archivo.ok) buffer = new Uint8Array(await archivo.arrayBuffer())
+      }
+      if (!buffer.length) continue
     }
-    const buffer = new Uint8Array(await down.data.arrayBuffer())
     if (!buffer.length || buffer.length > MAX_ATTACH_BYTES || total + buffer.length > MAX_TOTAL_ATTACH_BYTES) {
       omitidos.push(nombre)
       continue
@@ -72,7 +88,7 @@ export async function adjuntarPdfsTermino(
     })
   }
 
-  return { adjuntos, omitidos }
+  return { adjuntos, omitidos, encontrados: data.length }
 }
 
 export function textoAdjuntosTermino(cantidad: number, omitidos: string[]) {

@@ -96,15 +96,18 @@ export default function HonorariosTab({ casoId, puedeEditar = true, puedeBorrar 
       notas: notas.trim() || null,
       actualizado_en: new Date().toISOString(),
     }
-    const { error } = honorario
-      ? await supabase.from('honorarios').update(payload).eq('id', honorario.id)
-      : await supabase.from('honorarios').insert([payload])
+    const ya = honorario?.id
+      ? honorario
+      : (await supabase.from('honorarios').select('id').eq('case_id', casoId).maybeSingle()).data
+    const { error } = ya?.id
+      ? await supabase.from('honorarios').update(payload).eq('id', ya.id)
+      : await supabase.from('honorarios').upsert(payload, { onConflict: 'case_id' })
     setGuardandoAcuerdo(false)
     if (error) {
       alert('No se pudo guardar: ' + error.message)
       return
     }
-    if (!honorario) {
+    if (!ya?.id) {
       await notificarHonorario({
         caseId: casoId,
         titulo: 'Honorarios definidos',
@@ -119,6 +122,13 @@ export default function HonorariosTab({ casoId, puedeEditar = true, puedeBorrar 
 
   const asegurarHonorario = async () => {
     if (honorario?.id) return honorario
+    const { data: existente, error: leerError } = await supabase
+      .from('honorarios')
+      .select('*')
+      .eq('case_id', casoId)
+      .maybeSingle()
+    if (leerError) throw leerError
+    if (existente?.id) return existente
     const monto = parseMonto(total)
     const payload = {
       case_id: casoId,
@@ -126,7 +136,11 @@ export default function HonorariosTab({ casoId, puedeEditar = true, puedeBorrar 
       notas: notas.trim() || null,
       actualizado_en: new Date().toISOString(),
     }
-    const { data, error } = await supabase.from('honorarios').insert([payload]).select('*').single()
+    const { data, error } = await supabase
+      .from('honorarios')
+      .upsert(payload, { onConflict: 'case_id' })
+      .select('*')
+      .single()
     if (error) throw error
     return data
   }

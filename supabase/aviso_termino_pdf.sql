@@ -1,3 +1,7 @@
+grant select, update on public.tasks to service_role;
+grant select, update on public.case_stages to service_role;
+grant select on public.documents to service_role;
+
 alter table public.tasks
   add column if not exists aviso_alta_para date,
   add column if not exists aviso_pdf_para date,
@@ -77,6 +81,7 @@ declare
   clase text;
   hoy date := (timezone('America/Bogota', now()))::date;
   hay_pdf boolean := false;
+  fila jsonb := to_jsonb(new);
 begin
   if new.fecha_termino is null then
     return new;
@@ -87,15 +92,22 @@ begin
   if new.fecha_termino < hoy then
     return new;
   end if;
-  if tg_table_name = 'tasks' and coalesce(new.completado, false) then
-    return new;
-  end if;
-  if tg_table_name = 'case_stages' and new.estado in ('completado', 'omitido') then
-    return new;
-  end if;
-
-  if tg_table_name = 'case_stages' then
-    titulo := coalesce(new.nombre, 'Etapa');
+  if tg_table_name = 'tasks' then
+    if coalesce((fila ->> 'completado')::boolean, false) then
+      return new;
+    end if;
+    titulo := coalesce(fila ->> 'titulo', 'Tarea');
+    clase := 'Tarea';
+    select exists (
+      select 1 from public.documents d
+      where d.task_id = new.id
+        and (coalesce(d.nombre, '') ilike '%.pdf' or coalesce(d.tipo_documento, '') ilike '%pdf%')
+    ) into hay_pdf;
+  elsif tg_table_name = 'case_stages' then
+    if coalesce(fila ->> 'estado', '') in ('completado', 'omitido') then
+      return new;
+    end if;
+    titulo := coalesce(fila ->> 'nombre', 'Etapa');
     clase := 'Etapa';
     select exists (
       select 1 from public.documents d
@@ -104,13 +116,7 @@ begin
         and (coalesce(d.nombre, '') ilike '%.pdf' or coalesce(d.tipo_documento, '') ilike '%pdf%')
     ) into hay_pdf;
   else
-    titulo := coalesce(new.titulo, 'Tarea');
-    clase := 'Tarea';
-    select exists (
-      select 1 from public.documents d
-      where d.task_id = new.id
-        and (coalesce(d.nombre, '') ilike '%.pdf' or coalesce(d.tipo_documento, '') ilike '%pdf%')
-    ) into hay_pdf;
+    return new;
   end if;
 
   if not hay_pdf then

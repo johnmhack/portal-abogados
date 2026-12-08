@@ -737,6 +737,18 @@ function hoyBogotaTermino() {
   }).format(new Date())
 }
 
+function soloFecha(value: unknown) {
+  if (value instanceof Date && !Number.isNaN(value.getTime())) {
+    const y = value.getUTCFullYear()
+    const m = String(value.getUTCMonth() + 1).padStart(2, '0')
+    const d = String(value.getUTCDate()).padStart(2, '0')
+    return `${y}-${m}-${d}`
+  }
+  const texto = typeof value === 'string' ? value : value == null ? '' : String(value)
+  const encontrada = texto.match(/\d{4}-\d{2}-\d{2}/)
+  return encontrada ? encontrada[0] : ''
+}
+
 function diasHastaTermino(fecha: string, hoy: string) {
   const [y, m, d] = fecha.slice(0, 10).split('-').map(Number)
   const [hy, hm, hd] = hoy.split('-').map(Number)
@@ -894,7 +906,7 @@ async function enviarAvisoTerminoRegistrado(
 
   const registroId = typeof body.registro_id === 'string' ? body.registro_id : ''
   const tabla = body.tabla === 'case_stages' ? 'case_stages' : body.tabla === 'tasks' ? 'tasks' : ''
-  const { adjuntos: pdfs, omitidos } = await adjuntarPdfsTermino(admin, tabla, registroId)
+  const { adjuntos: pdfs, omitidos, encontrados } = await adjuntarPdfsTermino(admin, tabla, registroId)
   const notaPdf = textoAdjuntosTermino(
     pdfs.length,
     omitidos.map((nombre) => escapeHtml(nombre)),
@@ -908,13 +920,9 @@ async function enviarAvisoTerminoRegistrado(
       .select('aviso_alta_para, aviso_pdf_para, fecha_termino')
       .eq('id', registroId)
       .maybeSingle()
-    const fechaGuardada = marcaActual?.fecha_termino
-      ? String(marcaActual.fecha_termino).slice(0, 10)
-      : ''
+    const fechaGuardada = soloFecha(marcaActual?.fecha_termino)
     if (marcaActual && fechaGuardada === fecha) {
-      const alta = marcaActual.aviso_alta_para
-        ? String(marcaActual.aviso_alta_para).slice(0, 10)
-        : ''
+      const alta = soloFecha(marcaActual.aviso_alta_para)
       if (alta === fecha) return { sent_to: null, omitido: true, dias }
       const marca: Record<string, string> = { aviso_alta_para: fecha }
       if (pdfs.length) marca.aviso_pdf_para = fecha
@@ -1006,7 +1014,7 @@ async function enviarAvisoTerminoRegistrado(
     await admin.from(tabla).update(marca).eq('id', registroId).eq('fecha_termino', fecha)
   }
 
-  return { sent_to: correos.join(', '), dias, pdfs: pdfs.length }
+  return { sent_to: correos.join(', '), dias, pdfs: pdfs.length, encontrados, omitidos }
 }
 
 Deno.serve(async (req) => {
