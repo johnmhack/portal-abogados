@@ -57,11 +57,4 @@ end;
 $$;
 
 drop trigger if exists tasks_aviso_termino on public.tasks;
-create trigger tasks_aviso_termino
-  after insert or update of fecha_termino on public.tasks
-  for each row execute function public.avisar_termino_al_guardar();
-
 drop trigger if exists etapas_aviso_termino on public.case_stages;
-create trigger etapas_aviso_termino
-  after insert or update of fecha_termino on public.case_stages
-  for each row execute function public.avisar_termino_al_guardar();

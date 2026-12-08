@@ -191,19 +191,8 @@ create trigger etapas_marcar_termino
   for each row execute function public.marcar_termino_nuevo();
 
 drop trigger if exists tasks_aviso_termino on public.tasks;
-create trigger tasks_aviso_termino
-  after insert or update of fecha_termino on public.tasks
-  for each row execute function public.avisar_termino_al_guardar();
-
 drop trigger if exists etapas_aviso_termino on public.case_stages;
-create trigger etapas_aviso_termino
-  after insert or update of fecha_termino on public.case_stages
-  for each row execute function public.avisar_termino_al_guardar();
-
 drop trigger if exists documents_aviso_termino_pdf on public.documents;
-create trigger documents_aviso_termino_pdf
-  after insert on public.documents
-  for each row execute function public.avisar_termino_al_subir_pdf();
 
 do $$
 declare
@@ -214,41 +203,3 @@ begin
     perform cron.unschedule(jid);
   end if;
 end $$;
-
-select cron.schedule(
-  'aviso-termino-pendiente',
-  '* * * * *',
-  $job$
-  select public.enviar_aviso_termino(p.case_id, p.id, p.tabla, p.titulo, p.fecha_termino, p.clase)
-  from (
-    select t.case_id, t.id, 'tasks'::text as tabla, coalesce(t.titulo, 'Tarea') as titulo, t.fecha_termino, 'Tarea'::text as clase
-    from public.tasks t
-    where t.fecha_termino is not null
-      and t.fecha_termino >= (timezone('America/Bogota', now()))::date
-      and coalesce(t.completado, false) = false
-      and t.aviso_alta_para is null
-      and t.termino_puesto_en is not null
-      and t.termino_puesto_en < now() - interval '2 minutes'
-      and not exists (
-        select 1 from public.documents d
-        where d.task_id = t.id
-          and (coalesce(d.nombre, '') ilike '%.pdf' or coalesce(d.tipo_documento, '') ilike '%pdf%')
-      )
-    union all
-    select s.case_id, s.id, 'case_stages'::text, coalesce(s.nombre, 'Etapa'), s.fecha_termino, 'Etapa'::text
-    from public.case_stages s
-    where s.fecha_termino is not null
-      and s.fecha_termino >= (timezone('America/Bogota', now()))::date
-      and coalesce(s.estado, '') not in ('completado', 'omitido')
-      and s.aviso_alta_para is null
-      and s.termino_puesto_en is not null
-      and s.termino_puesto_en < now() - interval '2 minutes'
-      and not exists (
-        select 1 from public.documents d
-        where d.stage_id = s.id
-          and d.task_id is null
-          and (coalesce(d.nombre, '') ilike '%.pdf' or coalesce(d.tipo_documento, '') ilike '%pdf%')
-      )
-  ) p;
-  $job$
-);

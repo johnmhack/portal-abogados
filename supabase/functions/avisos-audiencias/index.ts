@@ -301,14 +301,14 @@ async function revisarTerminos(
   const [tareasRes, etapasRes] = await Promise.all([
     admin
       .from('tasks')
-      .select('id, titulo, fecha_termino, aviso_3d_para, aviso_vence_para, case_id, cases(titulo, numero_radicado, abogado_id)')
+      .select('id, titulo, fecha_termino, aviso_alta_para, aviso_3d_para, aviso_vence_para, case_id, cases(titulo, numero_radicado, abogado_id)')
       .eq('completado', false)
       .not('fecha_termino', 'is', null)
       .gte('fecha_termino', manana)
       .lte('fecha_termino', hasta),
     admin
       .from('case_stages')
-      .select('id, nombre, fecha_termino, aviso_3d_para, aviso_vence_para, estado, case_id, cases(titulo, numero_radicado, abogado_id)')
+      .select('id, nombre, fecha_termino, aviso_alta_para, aviso_3d_para, aviso_vence_para, estado, case_id, cases(titulo, numero_radicado, abogado_id)')
       .not('fecha_termino', 'is', null)
       .gte('fecha_termino', manana)
       .lte('fecha_termino', hasta),
@@ -334,6 +334,7 @@ async function revisarTerminos(
   for (const t of tareasRes.data || []) {
     const caso = Array.isArray(t.cases) ? t.cases[0] : t.cases
     if (!t.fecha_termino) continue
+    if (String(t.aviso_alta_para || '').slice(0, 10) !== String(t.fecha_termino).slice(0, 10)) continue
     pendientes.push({
       id: t.id,
       tabla: 'tasks',
@@ -350,6 +351,7 @@ async function revisarTerminos(
   }
   for (const e of etapasRes.data || []) {
     if (e.estado === 'completado' || e.estado === 'omitido' || !e.fecha_termino) continue
+    if (String(e.aviso_alta_para || '').slice(0, 10) !== String(e.fecha_termino).slice(0, 10)) continue
     const caso = Array.isArray(e.cases) ? e.cases[0] : e.cases
     pendientes.push({
       id: e.id,

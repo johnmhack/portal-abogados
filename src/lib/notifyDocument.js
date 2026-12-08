@@ -76,54 +76,22 @@ export async function notificarAudienciaCorreo({ audienciaId, cancelar = false, 
   })
 }
 
-function diasDelTermino(fecha) {
-  const hoy = new Date()
-  const p = (n) => String(n).padStart(2, '0')
-  const hoyIso = `${hoy.getFullYear()}-${p(hoy.getMonth() + 1)}-${p(hoy.getDate())}`
-  const [y, m, d] = String(fecha).slice(0, 10).split('-').map(Number)
-  const [hy, hm, hd] = hoyIso.split('-').map(Number)
-  return Math.round((Date.UTC(y, m - 1, d) - Date.UTC(hy, hm - 1, hd)) / 86400000)
-}
-
-export async function notificarTerminoRegistrado({ caseId, titulo, fecha, clase = 'Tarea' }) {
-  if (!caseId || !fecha) return null
-  const dias = diasDelTermino(fecha)
-  if (dias < 1) return null
-  const frase = dias === 1 ? 'Tienes 1 día' : `Tienes ${dias} días`
-
-  const { data: caso } = await supabase
-    .from('cases')
-    .select('id, titulo, abogado_id')
-    .eq('id', caseId)
-    .maybeSingle()
-
-  if (caso) {
-    const { data: desk } = await supabase
-      .from('users')
-      .select('id')
-      .in('rol', ['admin', 'superadmin', 'asistente'])
-    const ids = new Set((desk || []).map((u) => u.id))
-    if (caso.abogado_id) ids.add(caso.abogado_id)
-    if (ids.size) {
-      const rows = [...ids].map((user_id) => ({
-        user_id,
-        titulo: frase,
-        mensaje: `${clase}: ${titulo} — ${caso.titulo}`,
-        tipo: 'termino',
-        link_tipo: 'caso',
-        link_id: caso.id,
-        leida: false,
-      }))
-      const { error } = await supabase.from('notifications').insert(rows)
-      if (error) console.log('notificarTermino:', error.message)
-    }
-  }
-
+export async function notificarTerminoRegistrado({
+  caseId,
+  titulo,
+  fecha,
+  clase = 'Tarea',
+  registroId,
+  tabla,
+}) {
+  if (!caseId || !fecha || !registroId || !tabla) return null
   return invocarNotificacion({
     aviso_termino: true,
     case_id: caseId,
+    registro_id: registroId,
+    tabla,
     titulo,
-    fecha,
+    fecha: String(fecha).slice(0, 10),
     clase,
   })
 }

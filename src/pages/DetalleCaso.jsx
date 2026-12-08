@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { supabase } from '../supabase'
 import { ArrowLeft, FileText, MessageSquare, Plus, X, TrendingUp, CheckSquare, Pencil, Eye, Download, Trash2, Wallet, Mail, GripVertical } from 'lucide-react'
-import { notificarDocumentoCliente, notificarActuacionCliente } from '../lib/notifyDocument'
+import { notificarDocumentoCliente, notificarActuacionCliente, notificarTerminoRegistrado } from '../lib/notifyDocument'
 import InformeCliente from './InformeCliente'
 import HonorariosTab from './HonorariosTab'
 import PartesCaso from '../components/PartesCaso'
@@ -21,6 +21,12 @@ function diasHastaTermino(fecha) {
   return Math.round((Date.UTC(y, m - 1, d) - Date.UTC(hy, hm - 1, hd)) / 86400000)
 }
 
+function terminoYaEnviado(registro) {
+  const fecha = String(registro?.fecha_termino || '').slice(0, 10)
+  const alta = String(registro?.aviso_alta_para || '').slice(0, 10)
+  return !!fecha && alta === fecha
+}
+
 function textoTermino(fecha) {
   const dias = diasHastaTermino(fecha)
   if (dias == null) return null
@@ -29,6 +35,36 @@ function textoTermino(fecha) {
   if (dias === 1) return { texto: 'Vence mañana', color: '#e17055' }
   if (dias <= 3) return { texto: `Vence en ${dias} días`, color: '#e17055' }
   return { texto: `Vence en ${dias} días`, color: '#636e72' }
+}
+
+function BotonAvisoTermino({ registro, enviando, onEnviar, puedeEditar = true }) {
+  if (!registro?.fecha_termino) return null
+  if (terminoYaEnviado(registro)) {
+    return <span style={styles.avisoEnviado}>Enviado</span>
+  }
+  if (!puedeEditar) return <span style={styles.avisoPendiente}>Sin enviar</span>
+  return (
+    <button type="button" style={styles.btnAvisoTermino} disabled={enviando} onClick={onEnviar}>
+      <Mail size={13} /> {enviando ? 'Enviando...' : 'Enviar aviso de término'}
+    </button>
+  )
+}
+
+async function pedirAvisoTermino({ casoId, registro, clase, tabla }) {
+  const res = await notificarTerminoRegistrado({
+    caseId: casoId,
+    titulo: clase === 'Etapa' ? registro.nombre : registro.titulo,
+    fecha: registro.fecha_termino,
+    clase,
+    registroId: registro.id,
+    tabla,
+  })
+  if (res?.omitido) {
+    alert(res.dias < 0 ? 'Esa fecha ya pasó. El aviso no se envía.' : 'Ese aviso ya se había enviado.')
+    return
+  }
+  const n = res?.pdfs || 0
+  alert(`Aviso enviado a ${res?.sent_to || 'los destinatarios'}${n ? ` con ${n} PDF` : ''}.`)
 }
 
 export default function DetalleCaso({ casoId, onBack, userProfile, tabInicial = null }) {
@@ -516,6 +552,7 @@ function EtapasTab({ casoId, puedeBorrar = true, puedeEditar = true }) {
   const [terminoNuevaTarea, setTerminoNuevaTarea] = useState({})
   const [subiendoStage, setSubiendoStage] = useState(null)
   const [subiendoTarea, setSubiendoTarea] = useState(null)
+  const [enviandoTermino, setEnviandoTermino] = useState(null)
   const [enviandoDoc, setEnviandoDoc] = useState(null)
   const [vistaDoc, setVistaDoc] = useState(null)
   const [modalEnviar, setModalEnviar] = useState(null)
@@ -911,6 +948,19 @@ function EtapasTab({ casoId, puedeBorrar = true, puedeEditar = true }) {
     else fetchTodo()
   }
 
+  const enviarAviso = async (registro, clase, tabla) => {
+    const clave = `${tabla}:${registro.id}`
+    setEnviandoTermino(clave)
+    try {
+      await pedirAvisoTermino({ casoId, registro, clase, tabla })
+      fetchTodo()
+    } catch (err) {
+      alert('No se pudo enviar el aviso: ' + (err.message || err))
+    } finally {
+      setEnviandoTermino(null)
+    }
+  }
+
   const toggleTareaEtapa = async (id, completado) => {
     await supabase.from('tasks').update({
       completado: !completado,
@@ -1018,8 +1068,13 @@ function EtapasTab({ casoId, puedeBorrar = true, puedeEditar = true }) {
                     <span style={{ fontSize: '11px', color: '#b2bec3' }}>
                       {docs.length + docsTareasCount} docs · {tareas.length} tareas {abierta ? '▲' : '▼'}
                       {etapa.fecha_termino && textoTermino(etapa.fecha_termino) && (
-                        <span style={{ color: textoTermino(etapa.fecha_termino).color, fontWeight: 700 }}>
-                          {' '}· Término: {textoTermino(etapa.fecha_termino).texto}
+                        <span style={{ fontWeight: 700 }}>
+                          <span style={{ color: textoTermino(etapa.fecha_termino).color }}>
+                            {' '}· Término: {textoTermino(etapa.fecha_termino).texto}
+                          </span>
+                          <span style={{ color: terminoYaEnviado(etapa) ? '#00b894' : '#e17055' }}>
+                            {' '}· {terminoYaEnviado(etapa) ? 'Aviso enviado' : 'Aviso sin enviar'}
+                          </span>
                         </span>
                       )}
                     </span>
@@ -1074,6 +1129,16 @@ function EtapasTab({ casoId, puedeBorrar = true, puedeEditar = true }) {
                   </div>
                 )}
 
+                {etapa.fecha_termino && (
+                  <div style={styles.terminoFila}>
+                    <BotonAvisoTermino
+                      registro={etapa}
+                      puedeEditar={puedeEditar}
+                      enviando={enviandoTermino === `case_stages:${etapa.id}`}
+                      onEnviar={() => enviarAviso(etapa, 'Etapa', 'case_stages')}
+                    />
+                  </div>
+                )}
                 {etapa.fecha && (
                   <p style={{ fontSize: '12px', color: '#636e72', marginTop: '4px' }}>
                     📅 {new Date(etapa.fecha + 'T12:00:00').toLocaleDateString('es-CO')}
@@ -1094,15 +1159,23 @@ function EtapasTab({ casoId, puedeBorrar = true, puedeEditar = true }) {
                     />
 
                     <label style={styles.etapaLabel}>Término</label>
-                    <input
-                      type="date"
-                      style={styles.input}
-                      value={etapa.fecha_termino || ''}
-                      disabled={!puedeEditar}
-                      onChange={e => guardarTerminoEtapa(etapa, e.target.value)}
-                    />
+                    <div style={styles.terminoFila}>
+                      <input
+                        type="date"
+                        style={{ ...styles.input, width: '160px' }}
+                        value={etapa.fecha_termino || ''}
+                        disabled={!puedeEditar}
+                        onChange={e => guardarTerminoEtapa(etapa, e.target.value)}
+                      />
+                      <BotonAvisoTermino
+                        registro={etapa}
+                        puedeEditar={puedeEditar}
+                        enviando={enviandoTermino === `case_stages:${etapa.id}`}
+                        onEnviar={() => enviarAviso(etapa, 'Etapa', 'case_stages')}
+                      />
+                    </div>
                     <p style={{ margin: '-4px 0 8px', fontSize: '11px', color: '#8a94a6' }}>
-                      Al guardar la fecha avisa cuántos días quedan y adjunta el PDF solo en ese primer correo. Los avisos de 3 días y de un día antes llegan sin el archivo.
+                      La fecha solo guarda el término. El correo sale al pulsar Enviar aviso, con el PDF si ya está cargado. Cuando ya se envió, el botón queda en Enviado. Si cambias la fecha, vuelve a quedar pendiente. Los avisos de 3 días y de un día antes salen solos después de ese envío, sin el archivo.
                     </p>
 
                     <label style={styles.etapaLabel}>Notas</label>
@@ -1183,9 +1256,17 @@ function EtapasTab({ casoId, puedeBorrar = true, puedeEditar = true }) {
                               {t.fecha_termino && textoTermino(t.fecha_termino) && (
                                 <span style={{ display: 'block', fontSize: '11px', fontWeight: 700, color: textoTermino(t.fecha_termino).color }}>
                                   Término: {textoTermino(t.fecha_termino).texto}
+                                  {' '}· {terminoYaEnviado(t) ? 'Aviso enviado' : 'Aviso sin enviar'}
                                 </span>
                               )}
                             </span>
+                            {puedeBorrar && (
+                              <button style={styles.btnTareaEliminar} onClick={() => eliminarTareaEtapa(t.id)}>
+                                <X size={14} />
+                              </button>
+                            )}
+                          </div>
+                          <div style={styles.terminoFila}>
                             {puedeEditar && (
                               <input
                                 type="date"
@@ -1195,11 +1276,12 @@ function EtapasTab({ casoId, puedeBorrar = true, puedeEditar = true }) {
                                 style={{ ...styles.input, width: '142px', padding: '4px 8px', fontSize: '12px' }}
                               />
                             )}
-                            {puedeBorrar && (
-                              <button style={styles.btnTareaEliminar} onClick={() => eliminarTareaEtapa(t.id)}>
-                                <X size={14} />
-                              </button>
-                            )}
+                            <BotonAvisoTermino
+                              registro={t}
+                              puedeEditar={puedeEditar}
+                              enviando={enviandoTermino === `tasks:${t.id}`}
+                              onEnviar={() => enviarAviso(t, 'Tarea', 'tasks')}
+                            />
                           </div>
 
                           {docsTarea.length > 0 && (
@@ -1418,6 +1500,7 @@ function TareasTab({ casoId, puedeBorrar = true, puedeEditar = true }) {
   const [nueva, setNueva] = useState('')
   const [terminoNueva, setTerminoNueva] = useState('')
   const [subiendoTarea, setSubiendoTarea] = useState(null)
+  const [enviandoTermino, setEnviandoTermino] = useState(null)
   const [vistaDoc, setVistaDoc] = useState(null)
 
   useEffect(() => { fetchTareas() }, [casoId])
@@ -1469,6 +1552,18 @@ function TareasTab({ casoId, puedeBorrar = true, puedeEditar = true }) {
     }).eq('id', tarea.id)
     if (error) alert('No se pudo guardar el término: ' + error.message)
     else fetchTareas()
+  }
+
+  const enviarAviso = async (tarea) => {
+    setEnviandoTermino(tarea.id)
+    try {
+      await pedirAvisoTermino({ casoId, registro: tarea, clase: 'Tarea', tabla: 'tasks' })
+      fetchTareas()
+    } catch (err) {
+      alert('No se pudo enviar el aviso: ' + (err.message || err))
+    } finally {
+      setEnviandoTermino(null)
+    }
   }
 
   const toggleTarea = async (id, completado) => {
@@ -1559,9 +1654,18 @@ function TareasTab({ casoId, puedeBorrar = true, puedeEditar = true }) {
                   {t.fecha_termino && textoTermino(t.fecha_termino) && (
                     <span style={{ display: 'block', fontSize: '11px', fontWeight: 700, color: textoTermino(t.fecha_termino).color, marginTop: '2px' }}>
                       Término: {textoTermino(t.fecha_termino).texto}
+                      {' '}· {terminoYaEnviado(t) ? 'Aviso enviado' : 'Aviso sin enviar'}
                     </span>
                   )}
                 </div>
+                {t.fecha_completado && <span style={{ fontSize: '12px', color: '#b2bec3' }}>{new Date(t.fecha_completado).toLocaleDateString('es-CO')}</span>}
+                {puedeBorrar && (
+                  <button style={styles.btnTareaEliminar} onClick={() => eliminarTarea(t.id)} title="Eliminar tarea">
+                    <X size={16} />
+                  </button>
+                )}
+              </div>
+              <div style={styles.terminoFila}>
                 {puedeEditar && (
                   <input
                     type="date"
@@ -1571,12 +1675,12 @@ function TareasTab({ casoId, puedeBorrar = true, puedeEditar = true }) {
                     style={{ ...styles.input, width: '142px', padding: '4px 8px', fontSize: '12px' }}
                   />
                 )}
-                {t.fecha_completado && <span style={{ fontSize: '12px', color: '#b2bec3' }}>{new Date(t.fecha_completado).toLocaleDateString('es-CO')}</span>}
-                {puedeBorrar && (
-                  <button style={styles.btnTareaEliminar} onClick={() => eliminarTarea(t.id)} title="Eliminar tarea">
-                    <X size={16} />
-                  </button>
-                )}
+                <BotonAvisoTermino
+                  registro={t}
+                  puedeEditar={puedeEditar}
+                  enviando={enviandoTermino === t.id}
+                  onEnviar={() => enviarAviso(t)}
+                />
               </div>
 
               {docs.length > 0 && (
@@ -1910,6 +2014,10 @@ const styles = {
   etapaNombreBtn: { background: 'none', border: 'none', cursor: 'pointer', textAlign: 'left', padding: 0, display: 'flex', flexDirection: 'column', gap: '2px', flex: 1 },
   etapaDetalle: { marginTop: '12px', paddingTop: '12px', borderTop: '1px solid #e9ecef', display: 'flex', flexDirection: 'column', gap: '8px' },
   etapaLabel: { fontSize: '11px', fontWeight: '700', color: '#b2bec3', textTransform: 'uppercase', marginTop: '4px' },
+  terminoFila: { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' },
+  btnAvisoTermino: { display: 'inline-flex', alignItems: 'center', gap: '6px', backgroundColor: '#1a1a2e', color: '#c9a84c', border: 'none', padding: '6px 12px', borderRadius: '8px', cursor: 'pointer', fontWeight: '700', fontSize: '12px', whiteSpace: 'nowrap' },
+  avisoEnviado: { display: 'inline-flex', alignItems: 'center', fontSize: '12px', fontWeight: 700, color: '#00b894', backgroundColor: '#00b89418', padding: '6px 10px', borderRadius: '8px', whiteSpace: 'nowrap' },
+  avisoPendiente: { display: 'inline-flex', alignItems: 'center', fontSize: '12px', fontWeight: 700, color: '#e17055', whiteSpace: 'nowrap' },
   etapaDocRow: { display: 'flex', alignItems: 'center', gap: '8px', backgroundColor: '#fff', borderRadius: '6px', padding: '8px 10px' },
   tareaBloque: {
     display: 'flex',
