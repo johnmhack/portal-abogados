@@ -3,7 +3,8 @@ import { supabase } from '../supabase'
 import logo from '../assets/LOGO_RUBY_RAMOS_SIMBOLO.svg'
 import {
   LayoutDashboard, Briefcase, FileText, Calendar, User,
-  LogOut, Menu, X, CheckCircle, Clock, Loader, XCircle, Download, TrendingUp
+  LogOut, Menu, X, CheckCircle, Clock, Loader, XCircle, Download, TrendingUp,
+  Phone, Mail, MapPin, Landmark
 } from 'lucide-react'
 import NotificacionesCampana from '../components/NotificacionesCampana'
 import FormularioPassword from '../components/FormularioPassword'
@@ -20,6 +21,7 @@ export default function DashboardCliente({ session, userProfile }) {
     return saved && saved !== 'mensajes' ? saved : 'inicio'
   })
   const [caso, setCaso] = useState(null)
+  const [casos, setCasos] = useState([])
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
@@ -32,6 +34,7 @@ export default function DashboardCliente({ session, userProfile }) {
     const clientId = userProfile?.client_id
     if (!clientId) {
       setCaso(null)
+      setCasos([])
       setLoading(false)
       return
     }
@@ -41,10 +44,16 @@ export default function DashboardCliente({ session, userProfile }) {
       .select('*, clients(nombre, apellido)')
       .eq('client_id', clientId)
       .order('creado_en', { ascending: false })
-      .limit(1)
-      .maybeSingle()
 
-    setCaso(data)
+    const lista = data || []
+    const conFicha = await Promise.all(lista.map(async (item) => {
+      const { data: ficha, error } = await supabase.rpc('ficha_proceso_cliente', { p_case_id: item.id })
+      if (error) console.log('ficha proceso:', error.message)
+      return { ...item, ficha: ficha || null }
+    }))
+
+    setCasos(conFicha)
+    setCaso(conFicha[0] || null)
     setLoading(false)
   }
 
@@ -66,7 +75,7 @@ export default function DashboardCliente({ session, userProfile }) {
     caso: 'Estado y etapas de tu proceso',
     documentos: 'Archivos compartidos contigo',
     audiencias: 'Citas y citaciones',
-    perfil: 'Datos de acceso y contraseña',
+    perfil: 'Tus datos, tu proceso y tu contraseña',
   }
 
   const sinVinculo = !loading && !userProfile?.client_id
@@ -172,7 +181,7 @@ export default function DashboardCliente({ session, userProfile }) {
               <p style={{ color: '#b2bec3', margin: 0 }}>Cargando tu información...</p>
             </div>
           ) : activePage === 'perfil' ? (
-            <PerfilCliente session={session} userProfile={userProfile} />
+            <PerfilCliente session={session} userProfile={userProfile} casos={casos} />
           ) : sinVinculo ? (
             <EstadoVacio
               titulo="Cuenta pendiente de vincular"
@@ -191,7 +200,7 @@ export default function DashboardCliente({ session, userProfile }) {
               {activePage === 'caso' && (
                 sinCaso
                   ? <EstadoVacio titulo="Sin caso asignado" texto="Cuando el despacho vincule un expediente, aquí verás el detalle y las etapas." />
-                  : <CasoView caso={caso} />
+                  : <CasoView caso={caso} casos={casos} />
               )}
               {activePage === 'documentos' && (
                 sinCaso
@@ -211,19 +220,160 @@ export default function DashboardCliente({ session, userProfile }) {
   )
 }
 
-function PerfilCliente({ session, userProfile }) {
-  const correo = userProfile?.email || session?.user?.email || ''
+function PerfilCliente({ session, userProfile, casos }) {
+  const [ficha, setFicha] = useState(null)
+  const [cargandoFicha, setCargandoFicha] = useState(true)
+  const correoAcceso = userProfile?.email || session?.user?.email || ''
+
+  useEffect(() => {
+    let vivo = true
+    const cargar = async () => {
+      if (!userProfile?.client_id) {
+        if (vivo) setCargandoFicha(false)
+        return
+      }
+      const { data } = await supabase
+        .from('clients')
+        .select('nombre, apellido, documento, correo, telefono, direccion, ciudad, tipo_persona')
+        .eq('id', userProfile.client_id)
+        .maybeSingle()
+      if (!vivo) return
+      setFicha(data)
+      setCargandoFicha(false)
+    }
+    cargar()
+    return () => { vivo = false }
+  }, [userProfile?.client_id])
+
+  const nombre = [ficha?.nombre || userProfile?.nombre, ficha?.apellido || userProfile?.apellido].filter(Boolean).join(' ')
+  const iniciales = `${(ficha?.nombre || userProfile?.nombre || '')[0] || ''}${(ficha?.apellido || userProfile?.apellido || '')[0] || ''}`.toUpperCase()
+  const tipo = ficha?.tipo_persona === 'juridica' ? 'Persona jurídica' : 'Persona natural'
+  const datos = [
+    { icono: FileText, etiqueta: 'Documento', valor: ficha?.documento },
+    { icono: Mail, etiqueta: 'Correo', valor: ficha?.correo || correoAcceso },
+    { icono: Phone, etiqueta: 'Teléfono', valor: ficha?.telefono },
+    { icono: MapPin, etiqueta: 'Ciudad', valor: ficha?.ciudad },
+    { icono: MapPin, etiqueta: 'Dirección', valor: ficha?.direccion },
+  ]
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+      {casos?.length ? casos.map((item) => (
+        <DatosProceso key={item.id} caso={item} />
+      )) : (
+        <div style={styles.panel}>
+          <p style={styles.perfilEtiqueta}>Tu proceso</p>
+          <p style={{ margin: 0, fontSize: '14px', color: '#636e72' }}>Aún no tienes un proceso vinculado.</p>
+        </div>
+      )}
+      <div style={styles.perfilGrid}>
+      <div style={styles.panel}>
+        <p style={styles.perfilEtiqueta}>Ficha del cliente</p>
+        {cargandoFicha ? (
+          <p style={{ color: '#b2bec3', margin: 0 }}>Cargando tus datos...</p>
+        ) : (
+          <>
+            <div style={styles.perfilCabeza}>
+              <div style={styles.perfilAvatar}>{iniciales || '?'}</div>
+              <div>
+                <h2 style={styles.perfilNombre}>{nombre || 'Cliente'}</h2>
+                <p style={styles.perfilTipo}>{userProfile?.client_id ? tipo : 'Cuenta sin ficha vinculada'}</p>
+              </div>
+            </div>
+            <div style={styles.perfilDatos}>
+              {datos.map((dato) => {
+                const Icono = dato.icono
+                return (
+                  <div key={dato.etiqueta} style={styles.perfilDato}>
+                    <Icono size={16} color="#c9a84c" />
+                    <div>
+                      <p style={styles.perfilDatoEtiqueta}>{dato.etiqueta}</p>
+                      <p style={styles.perfilDatoValor}>{dato.valor?.trim() || 'Sin registrar'}</p>
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+            <p style={styles.perfilNota}>
+              Estos datos los lleva el despacho. Si alguno está mal, escríbeles para corregirlo.
+            </p>
+          </>
+        )}
+      </div>
+
+      <div style={styles.panel}>
+        <p style={styles.perfilEtiqueta}>Acceso al portal</p>
+        <h2 style={styles.perfilNombre}>Actualizar contraseña</h2>
+        <p style={styles.perfilNota}>
+          Si entraste con Temporal123!, cámbiala aquí. La nueva queda en tu cuenta y sirve en el siguiente inicio de sesión.
+        </p>
+        <p style={{ margin: '0 0 16px', fontSize: '13px', color: '#8b949e' }}>Correo de acceso: {correoAcceso || 'Sin correo'}</p>
+        <FormularioPassword email={correoAcceso} />
+      </div>
+      </div>
+    </div>
+  )
+}
+
+function DatosProceso({ caso }) {
+  const ficha = caso?.ficha || {}
+  const partes = Array.isArray(ficha.partes) ? ficha.partes : []
+  const demandantes = partes.filter((p) => p.calidad === 'demandante')
+  const demandados = partes.filter((p) => p.calidad === 'demandado')
+  const ciudad = ficha.ciudad || caso.ciudad
+
   return (
     <div style={styles.panel}>
-      <p style={{ margin: '0 0 6px', fontSize: '12px', color: '#c9a84c', fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase' }}>
-        Acceso al portal
-      </p>
-      <h2 style={{ margin: '0 0 8px', fontSize: '20px', color: '#1a1a2e' }}>Actualizar contraseña</h2>
-      <p style={{ margin: '0 0 20px', fontSize: '14px', color: '#636e72', lineHeight: 1.5 }}>
-        Si entraste con <strong>Temporal123!</strong>, cámbiala aquí. La nueva contraseña queda en tu cuenta de acceso y sirve en el siguiente inicio de sesión.
-      </p>
-      <p style={{ margin: '0 0 16px', fontSize: '13px', color: '#8b949e' }}>Correo: {correo}</p>
-      <FormularioPassword email={correo} />
+      <p style={styles.perfilEtiqueta}>Tu proceso</p>
+      <div style={styles.casoTop}>
+        <h2 style={styles.perfilNombre}>{caso.titulo}</h2>
+        <span style={{
+          ...styles.badge,
+          backgroundColor: (STATUS_COLOR[caso.status] || '#636e72') + '20',
+          color: STATUS_COLOR[caso.status] || '#636e72',
+        }}>
+          {caso.status?.replace('_', ' ')}
+        </span>
+      </div>
+      {caso.numero_radicado && <p style={{ ...styles.radicado, margin: '0 0 14px' }}>Radicado {caso.numero_radicado}</p>}
+      {caso.descripcion && <p style={{ ...styles.casoDesc, marginBottom: '14px' }}>{caso.descripcion}</p>}
+      <div style={styles.procesoGrid}>
+        <DatoProceso icono={User} etiqueta="Abogado" valor={ficha.abogado} />
+        <DatoProceso icono={Landmark} etiqueta="Juzgado" valor={ficha.juzgado} />
+        <DatoProceso icono={MapPin} etiqueta="Ciudad" valor={ciudad} />
+      </div>
+      <div style={styles.partesGrid}>
+        <ListaPartes titulo="Demandantes" color="#6c5ce7" lista={demandantes} />
+        <ListaPartes titulo="Demandados" color="#e17055" lista={demandados} />
+      </div>
+    </div>
+  )
+}
+
+function DatoProceso({ icono: Icono, etiqueta, valor }) {
+  return (
+    <div style={styles.perfilDato}>
+      <Icono size={16} color="#c9a84c" />
+      <div>
+        <p style={styles.perfilDatoEtiqueta}>{etiqueta}</p>
+        <p style={styles.perfilDatoValor}>{valor?.trim?.() ? valor : (valor || 'Sin registrar')}</p>
+      </div>
+    </div>
+  )
+}
+
+function ListaPartes({ titulo, color, lista }) {
+  return (
+    <div>
+      <p style={{ margin: '0 0 8px', fontSize: '12px', fontWeight: 700, color, textTransform: 'uppercase' }}>{titulo}</p>
+      {lista.length === 0 ? (
+        <p style={{ margin: 0, fontSize: '13px', color: '#b2bec3' }}>Sin registrar</p>
+      ) : lista.map((parte, i) => (
+        <p key={`${parte.nombre}-${i}`} style={styles.parteNombre}>
+          {parte.nombre}
+          {parte.es_nuestro_cliente ? <span style={styles.parteTu}>Tú</span> : null}
+        </p>
+      ))}
     </div>
   )
 }
@@ -271,58 +421,26 @@ function InicioCliente({ caso, sinCaso, onIrCaso }) {
         </span>
       </div>
 
-      <div style={styles.statsGrid}>
-        <div style={styles.statCard}>
-          <p style={styles.statLabel}>Radicado</p>
-          <p style={styles.statValueSmall}>{caso.numero_radicado || '—'}</p>
-        </div>
-        <div style={styles.statCard}>
-          <p style={styles.statLabel}>Ciudad</p>
-          <p style={styles.statValueSmall}>{caso.ciudad || '—'}</p>
-        </div>
-        <div style={styles.statCard}>
-          <p style={styles.statLabel}>Apertura</p>
-          <p style={styles.statValueSmall}>
-            {caso.fecha_apertura ? new Date(caso.fecha_apertura).toLocaleDateString('es-CO') : '—'}
-          </p>
-        </div>
-      </div>
+      <DatosProceso caso={caso} />
     </div>
   )
 }
 
-function CasoView({ caso }) {
+function CasoView({ caso, casos }) {
+  const lista = casos?.length ? casos : [caso]
   return (
     <>
-      <div style={styles.casoCard}>
-        <div>
-          <div style={styles.casoTop}>
-            <span style={{
-              ...styles.badge,
-              backgroundColor: (STATUS_COLOR[caso.status] || '#636e72') + '20',
-              color: STATUS_COLOR[caso.status] || '#636e72',
-            }}>
-              {caso.status?.replace('_', ' ')}
-            </span>
-            {caso.numero_radicado && <span style={styles.radicado}>Rad. {caso.numero_radicado}</span>}
-          </div>
-          <h2 style={styles.casoTitulo}>{caso.titulo}</h2>
-          {caso.descripcion && <p style={styles.casoDesc}>{caso.descripcion}</p>}
-        </div>
-        <div style={styles.casoMeta}>
-          <div style={styles.metaItem}>
-            <span style={styles.metaLabel}>Ciudad</span>
-            <span style={styles.metaValor}>{caso.ciudad || '—'}</span>
-          </div>
-          <div style={styles.metaItem}>
-            <span style={styles.metaLabel}>Fecha apertura</span>
-            <span style={styles.metaValor}>
-              {caso.fecha_apertura ? new Date(caso.fecha_apertura).toLocaleDateString('es-CO') : '—'}
-            </span>
-          </div>
-        </div>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+        {lista.map((item) => <DatosProceso key={item.id} caso={item} />)}
       </div>
-      <ProcesoTab casoId={caso.id} />
+      <div style={{ marginTop: '16px' }}>
+        {lista.length > 1 && (
+          <p style={{ margin: '0 0 12px', fontSize: '13px', color: '#636e72' }}>
+            Etapas de {caso.titulo}
+          </p>
+        )}
+        <ProcesoTab casoId={caso.id} />
+      </div>
     </>
   )
 }
@@ -653,6 +771,25 @@ const styles = {
     backgroundColor: '#fff', borderRadius: '14px', padding: '24px',
     boxShadow: '0 2px 10px rgba(26,26,46,0.06)', border: '1px solid #eef0f3',
   },
+  perfilGrid: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '16px', alignItems: 'start' },
+  perfilEtiqueta: { margin: '0 0 14px', fontSize: '12px', color: '#c9a84c', fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase' },
+  perfilCabeza: { display: 'flex', alignItems: 'center', gap: '14px', marginBottom: '18px' },
+  perfilAvatar: {
+    width: '56px', height: '56px', borderRadius: '50%', backgroundColor: 'rgba(201,168,76,0.12)',
+    color: '#9a7209', display: 'flex', alignItems: 'center', justifyContent: 'center',
+    fontWeight: 700, fontSize: '18px', border: '2px solid #c9a84c', flexShrink: 0,
+  },
+  perfilNombre: { margin: 0, fontSize: '20px', color: '#1a1a2e' },
+  perfilTipo: { margin: '4px 0 0', fontSize: '13px', color: '#636e72' },
+  perfilDatos: { display: 'flex', flexDirection: 'column', gap: '12px' },
+  perfilDato: { display: 'flex', alignItems: 'flex-start', gap: '10px' },
+  perfilDatoEtiqueta: { margin: 0, fontSize: '11px', fontWeight: 700, color: '#b2bec3', textTransform: 'uppercase' },
+  perfilDatoValor: { margin: '2px 0 0', fontSize: '14px', color: '#1a1a2e' },
+  perfilNota: { margin: '16px 0 0', fontSize: '13px', color: '#636e72', lineHeight: 1.5 },
+  procesoGrid: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '14px', marginBottom: '18px' },
+  partesGrid: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '16px', paddingTop: '14px', borderTop: '1px solid #eef0f3' },
+  parteNombre: { margin: '0 0 6px', fontSize: '14px', color: '#1a1a2e', display: 'flex', alignItems: 'center', gap: '8px' },
+  parteTu: { fontSize: '11px', fontWeight: 700, color: '#9a7209', backgroundColor: 'rgba(201,168,76,0.15)', borderRadius: '20px', padding: '2px 8px' },
   progresoBox: { backgroundColor: '#f8f9fa', borderRadius: '10px', padding: '16px', marginBottom: '20px' },
   empty: { display: 'flex', flexDirection: 'column', alignItems: 'center', padding: '40px' },
   etapaRow: { display: 'flex', gap: '14px', alignItems: 'flex-start', marginBottom: '12px' },
