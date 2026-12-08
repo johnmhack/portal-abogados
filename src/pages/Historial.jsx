@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { supabase } from '../supabase'
 
 const PERIODOS = [
+  { id: 1, label: 'Hoy' },
   { id: 7, label: '7 días' },
   { id: 30, label: '30 días' },
   { id: 90, label: '90 días' },
@@ -43,12 +44,50 @@ function cuando(valor) {
   })
 }
 
+function diaBogota(valor) {
+  const d = valor instanceof Date ? valor : instante(valor)
+  if (!d) return ''
+  return d.toLocaleDateString('en-CA', { timeZone: 'America/Bogota' })
+}
+
+function hoyBogota() {
+  return diaBogota(new Date())
+}
+
+function sumarDias(isoDia, delta) {
+  const [y, m, d] = isoDia.split('-').map(Number)
+  const fecha = new Date(Date.UTC(y, m - 1, d + delta))
+  const mes = String(fecha.getUTCMonth() + 1).padStart(2, '0')
+  const dia = String(fecha.getUTCDate()).padStart(2, '0')
+  return `${fecha.getUTCFullYear()}-${mes}-${dia}`
+}
+
+function tituloDia(isoDia) {
+  const [y, m, d] = isoDia.split('-').map(Number)
+  return new Date(Date.UTC(y, m - 1, d, 17)).toLocaleDateString('es-CO', {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+    timeZone: 'America/Bogota',
+  })
+}
+
+function coincideBusqueda(movimiento, texto) {
+  if (!texto) return true
+  return [movimiento.autor, movimiento.detalle, movimiento.caso, movimiento.radicado, movimiento.etapa, movimiento.extra, movimiento.tipo]
+    .join(' ')
+    .toLowerCase()
+    .includes(texto)
+}
+
 function relUno(valor) {
   return Array.isArray(valor) ? valor[0] : valor
 }
 
 export default function Historial({ onAbrirCaso }) {
-  const [dias, setDias] = useState(30)
+  const [desde, setDesde] = useState(() => sumarDias(hoyBogota(), -6))
+  const [hasta, setHasta] = useState(() => hoyBogota())
+  const [busqueda, setBusqueda] = useState('')
   const [personaId, setPersonaId] = useState('todos')
   const [cargando, setCargando] = useState(true)
   const [error, setError] = useState('')
@@ -61,9 +100,10 @@ export default function Historial({ onAbrirCaso }) {
     const cargar = async () => {
       setCargando(true)
       setError('')
-      const desde = new Date()
-      desde.setDate(desde.getDate() - dias)
-      const iso = desde.toISOString()
+      const diaInicio = desde <= hasta ? desde : hasta
+      const diaFin = desde <= hasta ? hasta : desde
+      const isoInicio = new Date(`${diaInicio}T00:00:00-05:00`).toISOString()
+      const isoFin = new Date(`${diaFin}T23:59:59.999-05:00`).toISOString()
 
       const [usuariosRes, casosRes, tareasRes, docsRes] = await Promise.all([
         supabase
@@ -77,15 +117,17 @@ export default function Historial({ onAbrirCaso }) {
         supabase
           .from('tasks')
           .select('id, titulo, creado_en, creado_por, case_id, stage_id, cases(titulo, numero_radicado), case_stages(nombre)')
-          .gte('creado_en', iso)
+          .gte('creado_en', isoInicio)
+          .lte('creado_en', isoFin)
           .order('creado_en', { ascending: false })
-          .limit(400),
+          .limit(800),
         supabase
           .from('documents')
           .select('id, nombre, tipo_documento, creado_en, creado_por, case_id, stage_id, task_id, cases(titulo, numero_radicado), case_stages(nombre), tasks(titulo)')
-          .gte('creado_en', iso)
+          .gte('creado_en', isoInicio)
+          .lte('creado_en', isoFin)
           .order('creado_en', { ascending: false })
-          .limit(400),
+          .limit(800),
       ])
 
       if (!vivo) return
@@ -145,7 +187,7 @@ export default function Historial({ onAbrirCaso }) {
         })
       }
 
-      lista.sort((a, b) => new Date(b.cuando) - new Date(a.cuando))
+      lista.sort((a, b) => (instante(b.cuando)?.getTime() || 0) - (instante(a.cuando)?.getTime() || 0))
       lista.forEach((item) => {
         const autor = item.autorId ? personas.get(item.autorId) : null
         item.autor = autor ? nombrePersona(autor) : ''
@@ -158,7 +200,7 @@ export default function Historial({ onAbrirCaso }) {
     }
     cargar()
     return () => { vivo = false }
-  }, [dias])
+  }, [desde, hasta])
 
   const resumen = useMemo(() => {
     return equipo
@@ -184,8 +226,25 @@ export default function Historial({ onAbrirCaso }) {
 
   const sinMovimiento = resumen.filter((p) => p.total === 0)
   const conMovimiento = resumen.filter((p) => p.total > 0)
+  const textoBusqueda = busqueda.trim().toLowerCase()
+  const hoy = hoyBogota()
+  const periodoActivo = hasta === hoy
+    ? PERIODOS.find((p) => desde === (p.id === 1 ? hoy : sumarDias(hoy, 1 - p.id)))?.id
+    : null
 
-  const visibles = movimientos.filter((m) => personaId === 'todos' || m.autorId === personaId || (personaId === 'sin-autor' && !m.autorId))
+  const visibles = movimientos.filter((m) => {
+    const dia = diaBogota(m.cuando)
+    if (!dia || dia < (desde <= hasta ? desde : hasta) || dia > (desde <= hasta ? hasta : desde)) return false
+    if (personaId === 'sin-autor') return !m.autorId && coincideBusqueda(m, textoBusqueda)
+    if (personaId !== 'todos' && m.autorId !== personaId) return false
+    return coincideBusqueda(m, textoBusqueda)
+  })
+
+  const aplicarPeriodo = (cantidad) => {
+    const fin = hoyBogota()
+    setHasta(fin)
+    setDesde(cantidad === 1 ? fin : sumarDias(fin, 1 - cantidad))
+  }
 
   return (
     <div>
@@ -195,12 +254,39 @@ export default function Historial({ onAbrirCaso }) {
       </p>
 
       <div style={s.filtros}>
+        <input
+          style={{ ...s.campo, flex: '1 1 220px' }}
+          placeholder="Buscar caso, tarea, archivo o etapa"
+          value={busqueda}
+          onChange={(e) => setBusqueda(e.target.value)}
+        />
+        <label style={s.fecha}>
+          Desde
+          <input
+            type="date"
+            style={s.campo}
+            value={desde}
+            max={hasta}
+            onChange={(e) => e.target.value && setDesde(e.target.value)}
+          />
+        </label>
+        <label style={s.fecha}>
+          Hasta
+          <input
+            type="date"
+            style={s.campo}
+            value={hasta}
+            min={desde}
+            max={hoy}
+            onChange={(e) => e.target.value && setHasta(e.target.value)}
+          />
+        </label>
         {PERIODOS.map((p) => (
           <button
             key={p.id}
             type="button"
-            style={{ ...s.chip, ...(dias === p.id ? s.chipActivo : {}) }}
-            onClick={() => setDias(p.id)}
+            style={{ ...s.chip, ...(periodoActivo === p.id ? s.chipActivo : {}) }}
+            onClick={() => aplicarPeriodo(p.id)}
           >
             {p.label}
           </button>
@@ -228,7 +314,7 @@ export default function Historial({ onAbrirCaso }) {
                 <button key={p.id} type="button" style={s.tarjeta} onClick={() => setPersonaId(p.id)}>
                   <span style={{ ...s.nombre, color: colorNombre(p.id) }}>{p.nombre}</span>
                   <span style={s.meta}>{p.rol} · {p.casosVivos} caso{p.casosVivos === 1 ? '' : 's'} activo{p.casosVivos === 1 ? '' : 's'}</span>
-                  <span style={s.alerta}>Sin tareas ni archivos en estos {dias} días</span>
+                  <span style={s.alerta}>Sin tareas ni archivos en estas fechas</span>
                 </button>
               ))}
             </div>
@@ -249,39 +335,45 @@ export default function Historial({ onAbrirCaso }) {
             </div>
           )}
 
-          <h2 style={s.titulo}>Detalle</h2>
+          <h2 style={s.titulo}>Detalle · {visibles.length}</h2>
           {visibles.length === 0 ? (
-            <p style={s.vacio}>No hay tareas ni archivos en este periodo.</p>
+            <p style={s.vacio}>No hay tareas ni archivos con esa búsqueda.</p>
           ) : (
             <div style={s.lista}>
-              {visibles.map((m) => (
-                <button
-                  key={m.id}
-                  type="button"
-                  style={s.fila}
-                  onClick={() => m.casoId && onAbrirCaso?.({
-                    casoId: m.casoId,
-                    tab: m.tab,
-                    stageId: m.stageId,
-                    taskId: m.taskId,
-                    docId: m.docId,
-                  })}
-                >
-                  <span style={s.cuando}>{cuando(m.cuando)}</span>
-                  <span style={s.cuerpo}>
-                    <span style={s.linea}>
-                      <strong style={{ color: colorNombre(m.autorId) }}>{m.autor || 'Sin autor registrado'}</strong>
-                      <span style={s.tipo}>{m.tipo}</span>
-                    </span>
-                    <span style={s.detalle}>{m.detalle}</span>
-                    <span style={s.meta}>
-                      {m.caso}{m.radicado ? ` · ${m.radicado}` : ''}
-                      {m.etapa ? ` · Etapa: ${m.etapa}` : ''}
-                      {m.extra ? ` · Tarea: ${m.extra}` : ''}
-                    </span>
-                  </span>
-                </button>
-              ))}
+              {visibles.map((m, indice) => {
+                const dia = diaBogota(m.cuando)
+                const diaPrevio = indice > 0 ? diaBogota(visibles[indice - 1].cuando) : ''
+                return (
+                  <div key={m.id}>
+                    {dia !== diaPrevio && <p style={s.dia}>{tituloDia(dia)}</p>}
+                    <button
+                      type="button"
+                      style={s.fila}
+                      onClick={() => m.casoId && onAbrirCaso?.({
+                        casoId: m.casoId,
+                        tab: m.tab,
+                        stageId: m.stageId,
+                        taskId: m.taskId,
+                        docId: m.docId,
+                      })}
+                    >
+                      <span style={s.cuando}>{cuando(m.cuando)}</span>
+                      <span style={s.cuerpo}>
+                        <span style={s.linea}>
+                          <strong style={{ color: colorNombre(m.autorId) }}>{m.autor || 'Sin autor registrado'}</strong>
+                          <span style={s.tipo}>{m.tipo}</span>
+                        </span>
+                        <span style={s.detalle}>{m.detalle}</span>
+                        <span style={s.meta}>
+                          {m.caso}{m.radicado ? ` · ${m.radicado}` : ''}
+                          {m.etapa ? ` · Etapa: ${m.etapa}` : ''}
+                          {m.extra ? ` · Tarea: ${m.extra}` : ''}
+                        </span>
+                      </span>
+                    </button>
+                  </div>
+                )
+              })}
             </div>
           )}
         </>
@@ -293,6 +385,9 @@ export default function Historial({ onAbrirCaso }) {
 const s = {
   intro: { margin: '0 0 16px', fontSize: '14px', color: '#636e72', maxWidth: '720px', lineHeight: 1.5 },
   filtros: { display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center', marginBottom: '18px' },
+  campo: { border: '1px solid #e6e9ef', borderRadius: '8px', padding: '7px 10px', fontSize: '13px', color: '#1a1a2e', background: '#fff', minWidth: 0 },
+  fecha: { display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: 700, color: '#636e72' },
+  dia: { margin: '14px 0 6px', fontSize: '12px', fontWeight: 700, color: '#1a1a2e', textTransform: 'capitalize' },
   chip: { border: '1px solid #e6e9ef', background: '#fff', color: '#1a1a2e', borderRadius: '999px', padding: '6px 12px', cursor: 'pointer', fontWeight: 700, fontSize: '12px' },
   chipActivo: { background: '#1a1a2e', color: '#c9a84c', borderColor: '#1a1a2e' },
   select: { border: '1px solid #e6e9ef', borderRadius: '8px', padding: '7px 10px', fontSize: '13px', color: '#1a1a2e', background: '#fff' },
