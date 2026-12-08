@@ -165,6 +165,7 @@ export default function DashboardCliente({ session, userProfile }) {
             <NotificacionesCampana
               userProfile={userProfile}
               onIrAudiencias={() => setActivePage('audiencias')}
+              onAbrirCaso={() => setActivePage('caso')}
             />
             <div>
               <p style={styles.userName}>{nombreUsuario}{userProfile?.apellido ? ` ${userProfile.apellido}` : ''}</p>

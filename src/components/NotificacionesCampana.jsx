@@ -17,8 +17,8 @@ function esAvisoDeHonorario(n) {
 }
 
 /**
- * Crea notificaciones in-app para abogado y clientes del caso
- * cuando se agenda/actualiza una audiencia.
+ * Crea la notificación del abogado cuando se agenda o se actualiza una audiencia.
+ * La del cliente la guarda la función de correo, que sí puede leer su cuenta.
  */
 export async function notificarAudiencia({ caseId, tituloAudiencia, fechaHoraIso, esEdicion = false }) {
   if (!caseId) return
@@ -41,15 +41,6 @@ export async function notificarAudiencia({ caseId, tituloAudiencia, fechaHoraIso
 
   const destinatarios = new Set()
   if (caso.abogado_id) destinatarios.add(caso.abogado_id)
-
-  if (caso.client_id) {
-    const { data: clientesUsers } = await supabase
-      .from('users')
-      .select('id')
-      .eq('rol', 'cliente')
-      .eq('client_id', caso.client_id)
-    ;(clientesUsers || []).forEach(u => destinatarios.add(u.id))
-  }
 
   if (destinatarios.size === 0) return
 
@@ -276,7 +267,8 @@ function textoDiasTermino(dias) {
 }
 
 async function cargarTerminos(userProfile) {
-  if (!userProfile?.id || userProfile.rol === 'cliente') return []
+  if (!userProfile?.id) return []
+  if (userProfile.rol === 'cliente' && !userProfile.client_id) return []
 
   const hoy = new Date()
   const desde = new Date(hoy)
@@ -290,7 +282,7 @@ async function cargarTerminos(userProfile) {
   const [tareasRes, etapasRes] = await Promise.all([
     supabase
       .from('tasks')
-      .select('id, titulo, fecha_termino, case_id, cases!inner(titulo, abogado_id)')
+      .select('id, titulo, fecha_termino, case_id, cases!inner(titulo, abogado_id, client_id)')
       .eq('completado', false)
       .not('fecha_termino', 'is', null)
       .gte('fecha_termino', desdeIso)
@@ -299,7 +291,7 @@ async function cargarTerminos(userProfile) {
       .limit(20),
     supabase
       .from('case_stages')
-      .select('id, nombre, fecha_termino, estado, case_id, cases!inner(titulo, abogado_id)')
+      .select('id, nombre, fecha_termino, estado, case_id, cases!inner(titulo, abogado_id, client_id)')
       .not('fecha_termino', 'is', null)
       .gte('fecha_termino', desdeIso)
       .lte('fecha_termino', hastaIso)
@@ -310,9 +302,11 @@ async function cargarTerminos(userProfile) {
   if (tareasRes.error) console.log('terminos tareas:', tareasRes.error.message)
   if (etapasRes.error) console.log('terminos etapas:', etapasRes.error.message)
 
+  const esCliente = userProfile.rol === 'cliente'
   const verTodo = veTodoElDespacho(userProfile.rol)
   const entra = (fila) => {
     const caso = Array.isArray(fila.cases) ? fila.cases[0] : fila.cases
+    if (esCliente) return caso?.client_id === userProfile.client_id
     if (!verTodo && caso?.abogado_id !== userProfile.id) return false
     return true
   }

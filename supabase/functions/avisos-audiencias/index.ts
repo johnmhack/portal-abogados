@@ -13,6 +13,33 @@ const MS_HORA = 60 * 60 * 1000
 const MS_24H = 24 * MS_HORA
 const MS_3D = 72 * MS_HORA
 
+async function avisarClienteEnCampana(
+  admin: ReturnType<typeof createClient>,
+  clientId: string | null | undefined,
+  caseId: string,
+  titulo: string,
+  mensaje: string,
+  tipo: 'audiencia' | 'termino',
+) {
+  if (!clientId || !caseId) return
+  const { data: cuentas } = await admin
+    .from('users')
+    .select('id')
+    .eq('rol', 'cliente')
+    .eq('client_id', clientId)
+  const ids = (cuentas || []).map((u: { id: string }) => u.id).filter(Boolean)
+  if (!ids.length) return
+  await admin.from('notifications').insert(ids.map((user_id: string) => ({
+    user_id,
+    titulo,
+    mensaje,
+    tipo,
+    link_tipo: 'caso',
+    link_id: caseId,
+    leida: false,
+  })))
+}
+
 function escapeHtml(value: string) {
   return (value || '')
     .replace(/&/g, '&amp;')
@@ -301,14 +328,14 @@ async function revisarTerminos(
   const [tareasRes, etapasRes] = await Promise.all([
     admin
       .from('tasks')
-      .select('id, titulo, fecha_termino, aviso_alta_para, aviso_3d_para, aviso_vence_para, case_id, cases(titulo, numero_radicado, abogado_id)')
+      .select('id, titulo, fecha_termino, aviso_alta_para, aviso_3d_para, aviso_vence_para, case_id, cases(titulo, numero_radicado, abogado_id, client_id)')
       .eq('completado', false)
       .not('fecha_termino', 'is', null)
       .gte('fecha_termino', manana)
       .lte('fecha_termino', hasta),
     admin
       .from('case_stages')
-      .select('id, nombre, fecha_termino, aviso_alta_para, aviso_3d_para, aviso_vence_para, estado, case_id, cases(titulo, numero_radicado, abogado_id)')
+      .select('id, nombre, fecha_termino, aviso_alta_para, aviso_3d_para, aviso_vence_para, estado, case_id, cases(titulo, numero_radicado, abogado_id, client_id)')
       .not('fecha_termino', 'is', null)
       .gte('fecha_termino', manana)
       .lte('fecha_termino', hasta),
@@ -328,6 +355,7 @@ async function revisarTerminos(
     casoTitulo: string
     radicado: string
     abogadoId: string | null
+    clientId: string | null
   }
 
   const pendientes: Pendiente[] = []
@@ -347,6 +375,7 @@ async function revisarTerminos(
       casoTitulo: caso?.titulo || 'Caso',
       radicado: caso?.numero_radicado || '',
       abogadoId: caso?.abogado_id || null,
+      clientId: caso?.client_id || null,
     })
   }
   for (const e of etapasRes.data || []) {
@@ -365,6 +394,7 @@ async function revisarTerminos(
       casoTitulo: caso?.titulo || 'Caso',
       radicado: caso?.numero_radicado || '',
       abogadoId: caso?.abogado_id || null,
+      clientId: caso?.client_id || null,
     })
   }
 
@@ -446,6 +476,14 @@ async function revisarTerminos(
     if (marcaError) {
       errores.push({ id: item.id, error: 'Correo enviado, no se pudo marcar: ' + marcaError.message })
     }
+    await avisarClienteEnCampana(
+      admin,
+      item.clientId,
+      item.caseId,
+      tituloAviso,
+      `${item.titulo} · ${item.casoTitulo} · ${frase}`,
+      'termino',
+    )
     enviados.push({ id: item.id, tipo: ultimo ? '24h' : '3d', titulo: item.titulo })
   }
 
@@ -475,7 +513,7 @@ Deno.serve(async (req) => {
     const limite = new Date(ahora.getTime() + MS_3D)
     const { data: filas, error } = await admin
       .from('audiencias')
-      .select('id, case_id, titulo, descripcion, fecha_hora, lugar, juzgado, tipo, estado, notas, aviso_3d_para, aviso_24h_para, cases(titulo, numero_radicado, abogado_id, clients(nombre, apellido, correo))')
+      .select('id, case_id, titulo, descripcion, fecha_hora, lugar, juzgado, tipo, estado, notas, aviso_3d_para, aviso_24h_para, cases(titulo, numero_radicado, abogado_id, client_id, clients(nombre, apellido, correo))')
       .gt('fecha_hora', ahora.toISOString())
       .lte('fecha_hora', limite.toISOString())
       .in('estado', ['programada', 'aplazada'])
@@ -647,6 +685,14 @@ Deno.serve(async (req) => {
       if (marcaError) {
         errores.push({ id: aud.id, error: 'Correo enviado, no se pudo marcar: ' + marcaError.message })
       }
+      await avisarClienteEnCampana(
+        admin,
+        caso?.client_id,
+        aud.case_id,
+        tituloAviso,
+        `${aud.titulo || 'Audiencia'} — ${tituloCaso} · ${cuando}`,
+        'audiencia',
+      )
       enviados.push({ id: aud.id, tipo, titulo: aud.titulo || 'Audiencia' })
     }
 

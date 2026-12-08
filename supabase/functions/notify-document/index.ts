@@ -14,6 +14,33 @@ const STAFF_ROLES = ['admin', 'superadmin', 'abogado', 'socio', 'asistente', 'co
 const MAX_ATTACH_BYTES = 8 * 1024 * 1024
 const MAX_TOTAL_ATTACH_BYTES = 12 * 1024 * 1024
 
+async function avisarClienteEnCampana(
+  admin: ReturnType<typeof createClient>,
+  clientId: string | null | undefined,
+  caseId: string,
+  titulo: string,
+  mensaje: string,
+  tipo: 'audiencia' | 'termino',
+) {
+  if (!clientId || !caseId) return
+  const { data: cuentas } = await admin
+    .from('users')
+    .select('id')
+    .eq('rol', 'cliente')
+    .eq('client_id', clientId)
+  const ids = (cuentas || []).map((u: { id: string }) => u.id).filter(Boolean)
+  if (!ids.length) return
+  await admin.from('notifications').insert(ids.map((user_id: string) => ({
+    user_id,
+    titulo,
+    mensaje,
+    tipo,
+    link_tipo: 'caso',
+    link_id: caseId,
+    leida: false,
+  })))
+}
+
 function escapeHtml(value: string) {
   return (value || '')
     .replace(/&/g, '&amp;')
@@ -551,7 +578,7 @@ async function enviarCorreoAudiencia(opts: {
 
   const { data: caso, error: casoError } = await leerPrimero(opts.lector, opts.admin, (c) =>
     c.from('cases')
-      .select('id, titulo, numero_radicado, abogado_id, clients(nombre, apellido, correo)')
+      .select('id, titulo, numero_radicado, abogado_id, client_id, clients(nombre, apellido, correo)')
       .eq('id', aud.case_id)
       .maybeSingle()
   )
@@ -658,6 +685,15 @@ async function enviarCorreoAudiencia(opts: {
       ? 'text/calendar; charset=utf-8; method=CANCEL'
       : 'text/calendar; charset=utf-8; method=REQUEST',
   })
+
+  await avisarClienteEnCampana(
+    opts.admin,
+    caso.client_id,
+    caso.id,
+    tituloAviso,
+    `${aud.titulo || 'Audiencia'} — ${tituloCaso} · ${cuando}`,
+    'audiencia',
+  )
 
   const asunto = `${tituloAviso} — ${aud.titulo || 'Audiencia'} — ${tituloCaso}`
   const res = await fetch('https://api.resend.com/emails', {
@@ -871,7 +907,7 @@ async function enviarAvisoTerminoRegistrado(
 
   const { data: caso, error: casoError } = await admin
     .from('cases')
-    .select('titulo, numero_radicado, abogado_id')
+    .select('titulo, numero_radicado, abogado_id, client_id')
     .eq('id', caseId)
     .maybeSingle()
   if (casoError) throw new Error('Error al leer el caso: ' + casoError.message)
@@ -954,6 +990,16 @@ async function enviarAvisoTerminoRegistrado(
       link_id: caseId,
       leida: false,
     })))
+  }
+  if (body.sin_campana !== true) {
+    await avisarClienteEnCampana(
+      admin,
+      caso.client_id,
+      caseId,
+      frase,
+      `${clase}: ${titulo} — ${caso.titulo || 'Caso'}`,
+      'termino',
+    )
   }
   const proceso = caso.numero_radicado
     ? `${caso.titulo || 'Caso'} / ${caso.numero_radicado}`
