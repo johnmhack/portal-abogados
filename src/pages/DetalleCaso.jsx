@@ -1145,7 +1145,7 @@ function EtapasTab({ casoId, autorId = null, foco = null, puedeBorrar = true, pu
                         <Mail size={14} /> {enviandoDoc === etapa.id ? 'Enviando...' : 'Enviar'}
                       </button>
                     )}
-                    {puedeEditar && (
+                    {puedeBorrar && (
                       <button
                         style={styles.btnEtapaEliminar}
                         onClick={() => setEtapaAEliminar(etapaAEliminar?.id === etapa.id ? null : etapa)}
@@ -1158,7 +1158,7 @@ function EtapasTab({ casoId, autorId = null, foco = null, puedeBorrar = true, pu
                   </div>
                 </div>
 
-                {etapaAEliminar?.id === etapa.id && (
+                {puedeBorrar && etapaAEliminar?.id === etapa.id && (
                   <div style={{ ...styles.confirmBox, marginTop: '10px' }}>
                     <p style={styles.confirmText}>
                       ¿Eliminar la etapa <strong>{etapa.nombre}</strong>? Se borran sus notas, tareas y documentos. No se puede deshacer. Si hay una cuota de honorarios ligada a esta etapa, la cuota se conserva en el caso.

@@ -1,6 +1,6 @@
-/** Asistente puede trabajar, no eliminar. */
+/** Asistente y abogado trabajan, no eliminan. El botón vuelve si se quita 'abogado' de esta lista. */
 export function puedeEliminar(rol) {
-  return rol !== 'asistente'
+  return rol !== 'asistente' && rol !== 'abogado'
 }
 
 /** El asistente apoya a todo el despacho, así que ve todos los expedientes. */
