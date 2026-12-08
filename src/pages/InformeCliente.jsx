@@ -119,14 +119,24 @@ function entradasDelCaso(eventos, tareasLista, etapasLista, audienciasPasadas) {
     const notas = notasPropiasEtapa(e)
     const tieneTareas = (tareasPorEtapa[e.id] || []).length > 0
     if (!notas && !tieneTareas && !e.fecha) return
-    if (!notas && !e.fecha) return
     items.push({
       id: `etapa-${e.id}`,
       fecha: e.fecha || null,
+      subida: e.creado_en || null,
       orden: e.orden ?? 0,
-      titulo: notas ? `${nombre}. ${notas}` : nombre,
+      titulo: nombre,
       etiqueta: 'Etapa',
     })
+    if (notas) {
+      items.push({
+        id: `nota-${e.id}`,
+        fecha: e.fecha || null,
+        subida: e.notas_en || e.creado_en || null,
+        orden: (e.orden ?? 0) + 0.1,
+        titulo: notas,
+        etiqueta: `Nota · ${nombre}`,
+      })
+    }
   })
 
   eventos.forEach((e) => {
@@ -135,6 +145,7 @@ function entradasDelCaso(eventos, tareasLista, etapasLista, audienciasPasadas) {
     items.push({
       id: `evt-${e.id}`,
       fecha: e.creado_en || null,
+      subida: e.creado_en || null,
       orden: 0,
       titulo,
       etiqueta: tipoActuacion[e.tipo] || 'Actuación',
@@ -147,6 +158,7 @@ function entradasDelCaso(eventos, tareasLista, etapasLista, audienciasPasadas) {
     items.push({
       id: `task-${t.id}`,
       fecha: (t.stage_id && fechaEtapa[t.stage_id]) || null,
+      subida: t.creado_en || null,
       orden: 0,
       titulo,
       etiqueta: (t.stage_id && nombreEtapa[t.stage_id]) || 'Tarea',
@@ -159,6 +171,7 @@ function entradasDelCaso(eventos, tareasLista, etapasLista, audienciasPasadas) {
     items.push({
       id: `aud-${a.id}`,
       fecha: a.fecha_hora || null,
+      subida: a.creado_en || a.fecha_hora || null,
       orden: 0,
       titulo,
       etiqueta: 'Audiencia',
@@ -166,12 +179,13 @@ function entradasDelCaso(eventos, tareasLista, etapasLista, audienciasPasadas) {
   })
 
   return items.sort((a, b) => {
-    const ta = tiempoEntrada(a.fecha)
-    const tb = tiempoEntrada(b.fecha)
+    const ta = tiempoEntrada(a.subida)
+    const tb = tiempoEntrada(b.subida)
     if (ta == null && tb == null) return (a.orden ?? 0) - (b.orden ?? 0)
     if (ta == null) return 1
     if (tb == null) return -1
-    return ta - tb
+    if (ta !== tb) return ta - tb
+    return (a.orden ?? 0) - (b.orden ?? 0)
   })
 }
 
@@ -241,7 +255,7 @@ export default function InformeCliente({ casoId, onClose }) {
         .order('creado_en', { ascending: false }),
       supabase
         .from('audiencias')
-        .select('id, titulo, fecha_hora, lugar, estado')
+        .select('id, titulo, fecha_hora, lugar, estado, creado_en')
         .eq('case_id', casoId)
         .neq('estado', 'cancelada')
         .order('fecha_hora', { ascending: true }),
@@ -805,7 +819,7 @@ export default function InformeCliente({ casoId, onClose }) {
                   <span style={styles.checkHint}>
                     {entradas.length === 0
                       ? 'Todavía no hay actuaciones con fecha'
-                      : `${entradasMarcadas} de ${entradas.length} · de la más antigua a la más reciente`}
+                      : `${entradasMarcadas} de ${entradas.length} · en el orden en que se fueron cargando`}
                   </span>
                 </span>
               </label>
@@ -1020,7 +1034,7 @@ export default function InformeCliente({ casoId, onClose }) {
           <>
             <h3 style={styles.sectionTitle}>Actuaciones del proceso</h3>
             <p style={styles.empty}>
-              El proceso fue aperturado. A medida que se registren las actuaciones, aquí quedarán en orden de fecha.
+              El proceso fue aperturado. A medida que se registren las tareas y las notas de cada etapa, aquí quedarán en el orden en que se carguen.
             </p>
           </>
         )}

@@ -579,7 +579,11 @@ function EtapasTab({ casoId, puedeBorrar = true, puedeEditar = true }) {
   }
 
   const guardarCampo = async (id, campos) => {
-    await supabase.from('case_stages').update(campos).eq('id', id)
+    const payload = { ...campos }
+    if (Object.prototype.hasOwnProperty.call(campos, 'notas')) {
+      payload.notas_en = (campos.notas || '').trim() ? new Date().toISOString() : null
+    }
+    await supabase.from('case_stages').update(payload).eq('id', id)
     fetchTodo()
   }
 
@@ -682,10 +686,12 @@ function EtapasTab({ casoId, puedeBorrar = true, puedeEditar = true }) {
   const agregarEtapa = async () => {
     if (!nueva.nombre.trim()) return
     const maxOrden = etapas.length > 0 ? Math.max(...etapas.map(e => e.orden)) : 0
+    const textoNotas = (nueva.notas || '').trim()
     await supabase.from('case_stages').insert([{
       case_id: casoId,
       nombre: nueva.nombre,
       notas: nueva.notas,
+      notas_en: textoNotas ? new Date().toISOString() : null,
       orden: maxOrden + 1,
       estado: 'pendiente'
     }])
