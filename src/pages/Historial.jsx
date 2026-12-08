@@ -345,7 +345,13 @@ export default function Historial({ onAbrirCaso }) {
                 const diaPrevio = indice > 0 ? diaBogota(visibles[indice - 1].cuando) : ''
                 return (
                   <div key={m.id}>
-                    {dia !== diaPrevio && <p style={s.dia}>{tituloDia(dia)}</p>}
+                    {dia !== diaPrevio && (
+                      <div style={s.corte}>
+                        <span style={s.corteLinea} />
+                        <span style={s.corteTitulo}>{tituloDia(dia)}</span>
+                        <span style={s.corteLinea} />
+                      </div>
+                    )}
                     <button
                       type="button"
                       style={s.fila}
@@ -387,7 +393,9 @@ const s = {
   filtros: { display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center', marginBottom: '18px' },
   campo: { border: '1px solid #e6e9ef', borderRadius: '8px', padding: '7px 10px', fontSize: '13px', color: '#1a1a2e', background: '#fff', minWidth: 0 },
   fecha: { display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: 700, color: '#636e72' },
-  dia: { margin: '14px 0 6px', fontSize: '12px', fontWeight: 700, color: '#1a1a2e', textTransform: 'capitalize' },
+  corte: { display: 'flex', alignItems: 'center', gap: '12px', margin: '18px 0 8px' },
+  corteLinea: { flex: 1, height: '1px', backgroundColor: '#d5dbe3' },
+  corteTitulo: { fontSize: '13px', fontWeight: 700, color: '#1a1a2e', textTransform: 'capitalize', whiteSpace: 'nowrap' },
   chip: { border: '1px solid #e6e9ef', background: '#fff', color: '#1a1a2e', borderRadius: '999px', padding: '6px 12px', cursor: 'pointer', fontWeight: 700, fontSize: '12px' },
   chipActivo: { background: '#1a1a2e', color: '#c9a84c', borderColor: '#1a1a2e' },
   select: { border: '1px solid #e6e9ef', borderRadius: '8px', padding: '7px 10px', fontSize: '13px', color: '#1a1a2e', background: '#fff' },
