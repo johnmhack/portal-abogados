@@ -46,13 +46,33 @@ function nombreCompleto(u) {
   return `${u.nombre || ''} ${u.apellido || ''}`.trim() || null
 }
 
-function formatearFecha(valor) {
+function instante(valor) {
   if (!valor) return null
-  const d = String(valor).length <= 10
-    ? new Date(`${valor}T12:00:00`)
-    : new Date(valor)
-  if (Number.isNaN(d.getTime())) return null
-  return d.toLocaleDateString('es-CO')
+  const texto = String(valor).trim()
+  if (!texto) return null
+  if (texto.length <= 10) {
+    const dia = new Date(`${texto}T12:00:00`)
+    return Number.isNaN(dia.getTime()) ? null : dia
+  }
+  const conZona = /[zZ]|[+-]\d{2}:?\d{2}$/.test(texto)
+    ? texto
+    : `${texto.replace(' ', 'T')}Z`
+  const d = new Date(conZona)
+  return Number.isNaN(d.getTime()) ? null : d
+}
+
+function formatearFecha(valor) {
+  const d = instante(valor)
+  if (!d) return null
+  const texto = String(valor).trim()
+  if (texto.length <= 10) {
+    return d.toLocaleDateString('es-CO', { timeZone: 'America/Bogota' })
+  }
+  return d.toLocaleString('es-CO', {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+    timeZone: 'America/Bogota',
+  })
 }
 
 const tipoActuacion = {
@@ -81,11 +101,8 @@ function frasesSituacionDe(casoData, entradas) {
 }
 
 function tiempoEntrada(valor) {
-  if (!valor) return null
-  const d = String(valor).length <= 10
-    ? new Date(`${valor}T12:00:00`)
-    : new Date(valor)
-  return Number.isNaN(d.getTime()) ? null : d.getTime()
+  const d = instante(valor)
+  return d ? d.getTime() : null
 }
 
 function notasPropiasEtapa(etapa) {
@@ -97,46 +114,26 @@ function notasPropiasEtapa(etapa) {
   return notas
 }
 
-function entradasDelCaso(eventos, tareasLista, etapasLista, audienciasPasadas) {
+function entradasDelCaso(eventos, tareasLista, etapasLista, audienciasPasadas, documentos = []) {
   const nombreEtapa = {}
-  const fechaEtapa = {}
   etapasLista.forEach((e) => {
     nombreEtapa[e.id] = e.nombre
-    fechaEtapa[e.id] = e.fecha || null
   })
   const items = []
 
-  const tareasPorEtapa = {}
-  tareasLista.forEach((t) => {
-    if (!t.stage_id || !(t.titulo || '').trim()) return
-    if (!tareasPorEtapa[t.stage_id]) tareasPorEtapa[t.stage_id] = []
-    tareasPorEtapa[t.stage_id].push(t)
-  })
-
   etapasLista.forEach((e) => {
     const nombre = (e.nombre || '').trim()
-    if (!nombre) return
     const notas = notasPropiasEtapa(e)
-    const tieneTareas = (tareasPorEtapa[e.id] || []).length > 0
-    if (!notas && !tieneTareas && !e.fecha) return
+    if (!nombre || !notas) return
+    const cuando = e.notas_en || e.creado_en || null
     items.push({
-      id: `etapa-${e.id}`,
-      fecha: e.fecha || null,
-      subida: e.creado_en || null,
+      id: `nota-${e.id}`,
+      fecha: cuando,
+      subida: cuando,
       orden: e.orden ?? 0,
-      titulo: nombre,
-      etiqueta: 'Etapa',
+      titulo: notas,
+      etiqueta: `Nota · ${nombre}`,
     })
-    if (notas) {
-      items.push({
-        id: `nota-${e.id}`,
-        fecha: e.fecha || null,
-        subida: e.notas_en || e.creado_en || null,
-        orden: (e.orden ?? 0) + 0.1,
-        titulo: notas,
-        etiqueta: `Nota · ${nombre}`,
-      })
-    }
   })
 
   eventos.forEach((e) => {
@@ -157,7 +154,7 @@ function entradasDelCaso(eventos, tareasLista, etapasLista, audienciasPasadas) {
     if (!titulo) return
     items.push({
       id: `task-${t.id}`,
-      fecha: (t.stage_id && fechaEtapa[t.stage_id]) || null,
+      fecha: t.creado_en || null,
       subida: t.creado_en || null,
       orden: 0,
       titulo,
@@ -165,13 +162,29 @@ function entradasDelCaso(eventos, tareasLista, etapasLista, audienciasPasadas) {
     })
   })
 
+  documentos.forEach((doc) => {
+    const titulo = (doc.nombre || '').trim()
+    if (!titulo) return
+    const etapa = doc.stage_id ? nombreEtapa[doc.stage_id] : ''
+    items.push({
+      id: `doc-${doc.id}`,
+      fecha: doc.creado_en || null,
+      subida: doc.creado_en || null,
+      orden: 1,
+      titulo,
+      etiqueta: etapa ? `Archivo · ${etapa}` : 'Archivo',
+    })
+  })
+
   audienciasPasadas.forEach((a) => {
-    const titulo = [a.titulo, a.lugar].filter(Boolean).join(' · ')
+    const cuando = a.creado_en || a.fecha_hora || null
+    const cita = a.fecha_hora ? formatearFecha(a.fecha_hora) : ''
+    const titulo = [a.titulo, cita ? `Cita ${cita}` : '', a.lugar].filter(Boolean).join(' · ')
     if (!titulo) return
     items.push({
       id: `aud-${a.id}`,
-      fecha: a.fecha_hora || null,
-      subida: a.creado_en || a.fecha_hora || null,
+      fecha: cuando,
+      subida: cuando,
       orden: 0,
       titulo,
       etiqueta: 'Audiencia',
@@ -261,7 +274,7 @@ export default function InformeCliente({ casoId, autorId = null, onClose }) {
         .order('fecha_hora', { ascending: true }),
       supabase
         .from('documents')
-        .select('id, nombre, stage_id, task_id')
+        .select('id, nombre, stage_id, task_id, creado_en')
         .eq('case_id', casoId)
         .order('creado_en', { ascending: true }),
     ])
@@ -271,15 +284,14 @@ export default function InformeCliente({ casoId, autorId = null, onClose }) {
     const eventosLista = eventosData || []
     const todasAud = auds || []
     const audiencia = todasAud.find((a) => a.fecha_hora >= ahora) || null
-    const hechas = todasAud.filter((a) => a.fecha_hora < ahora)
-    const entradasIni = entradasDelCaso(eventosLista, tareasLista, etapasLista, hechas)
+    const entradasIni = entradasDelCaso(eventosLista, tareasLista, etapasLista, todasAud, docsData || [])
     const frasesIni = frasesSituacionDe(casoData, entradasIni)
 
     setCaso(casoData)
     setEtapas(etapasLista)
     setTareas(tareasLista)
     setActuaciones(eventosLista)
-    setAudienciasHechas(hechas)
+    setAudienciasHechas(todasAud)
     setProximaAudiencia(audiencia)
     setDocsCaso(docsData || [])
     setOpciones({
@@ -356,8 +368,8 @@ export default function InformeCliente({ casoId, autorId = null, onClose }) {
   }, [etapas, caso?.status, tareasPorEtapa])
 
   const entradas = useMemo(
-    () => entradasDelCaso(actuaciones, tareas, etapas, audienciasHechas),
-    [actuaciones, tareas, etapas, audienciasHechas]
+    () => entradasDelCaso(actuaciones, tareas, etapas, audienciasHechas, docsCaso),
+    [actuaciones, tareas, etapas, audienciasHechas, docsCaso]
   )
 
   const entradasVisibles = useMemo(() => {
@@ -820,7 +832,7 @@ export default function InformeCliente({ casoId, autorId = null, onClose }) {
                   <span style={styles.checkHint}>
                     {entradas.length === 0
                       ? 'Todavía no hay actuaciones con fecha'
-                      : `${entradasMarcadas} de ${entradas.length} · en el orden en que se fueron cargando`}
+                      : `${entradasMarcadas} de ${entradas.length} · cada movimiento queda debajo del anterior`}
                   </span>
                 </span>
               </label>
@@ -1035,7 +1047,7 @@ export default function InformeCliente({ casoId, autorId = null, onClose }) {
           <>
             <h3 style={styles.sectionTitle}>Actuaciones del proceso</h3>
             <p style={styles.empty}>
-              El proceso fue aperturado. A medida que se registren las tareas y las notas de cada etapa, aquí quedarán en el orden en que se carguen.
+              El proceso fue aperturado. Cada tarea, nota, actuación o archivo que se registre queda debajo del anterior.
             </p>
           </>
         )}
@@ -1537,7 +1549,7 @@ const styles = {
   },
   cronoRow: {
     display: 'grid',
-    gridTemplateColumns: '108px 1fr',
+    gridTemplateColumns: '148px 1fr',
     gap: '12px',
     padding: '12px 14px',
     alignItems: 'start',
