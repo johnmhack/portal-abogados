@@ -13,7 +13,11 @@ declare
   v_despues int;
 begin
   for r in
-    select id as template_id from public.process_templates
+    select tmpl.id as template_id
+    from public.process_templates tmpl
+    join public.process_types pt on pt.id = tmpl.process_type_id
+    where pt.nombre not ilike '%reparaci%direct%'
+      and tmpl.nombre not ilike '%reparaci%direct%'
   loop
     -- Si ya tiene la etapa, saltar
     if exists (
@@ -62,7 +66,11 @@ declare
   v_despues int;
 begin
   for r in
-    select distinct case_id from public.case_stages
+    select distinct cs.case_id
+    from public.case_stages cs
+    join public.cases c on c.id = cs.case_id
+    left join public.process_types pt on pt.id = c.process_type_id
+    where coalesce(pt.nombre, '') not ilike '%reparaci%direct%'
   loop
     if exists (
       select 1 from public.case_stages cs
