@@ -92,6 +92,13 @@ function fechaCorta(valor) {
   return formatoDia(d)
 }
 
+function fechaDiaGuardado(valor) {
+  const texto = String(valor || '').trim()
+  const dia = texto.match(/^(\d{4})-(\d{2})-(\d{2})/)
+  if (!dia) return fechaCorta(valor)
+  return `${dia[3]}/${dia[2]}/${dia[1]}`
+}
+
 function fechaHora(valor) {
   const d = instante(valor)
   if (!d) return ''
@@ -395,13 +402,6 @@ function radicadoVisible(valor) {
   const texto = String(valor || '').trim()
   const oficial = texto.match(/^(\d{23})(?:\s*[-–]\s*\d+|\s*\(\d+\))?$/)
   return oficial ? oficial[1] : texto
-}
-
-function esCargaDelProceso(apertura, creado) {
-  const a = tiempoEntrada(apertura)
-  const b = tiempoEntrada(creado)
-  if (a == null || b == null) return false
-  return Math.abs(a - b) < 2000
 }
 
 function documentosPorRegistro(lista) {
@@ -1084,7 +1084,7 @@ export default function InformeCliente({ casoId, autorId = null, onClose }) {
     ? docsOrdenados.filter((d) => opciones.documentoIds?.[d.id] && (d.nombre || '').trim())
     : []
   const filasDatos = [
-    ['Fecha de radicación', esCargaDelProceso(caso.fecha_apertura, caso.creado_en) ? 'Sin fecha de radicación' : (fechaCorta(caso.fecha_apertura) || '—')],
+    ['Fecha de radicación', fechaDiaGuardado(caso.fecha_apertura) || '—'],
     ['Radicado', radicadoVisible(caso.numero_radicado) || '—'],
     ['Despacho', juzgado || '—'],
     ['Abogado a cargo', abogado || '—'],
