@@ -28,5 +28,13 @@ export async function insertarDocumento(row) {
 }
 
 export async function insertarTarea(row) {
-  return insertarFila('tasks', row)
+  const conRegistro = row.creado_en ? row : { ...row, creado_en: new Date().toISOString() }
+  let res = await insertarFila('tasks', conRegistro)
+  const msg = res.error?.message || ''
+  if (res.error && /column|schema cache/i.test(msg) && /\bfecha\b/i.test(msg)) {
+    const copia = { ...conRegistro }
+    delete copia.fecha
+    res = await insertarFila('tasks', copia)
+  }
+  return res
 }

@@ -146,6 +146,7 @@ export default function Audiencias({ userProfile }) {
       notas: form.notas || null,
       actualizado_en: new Date().toISOString(),
     }
+    if (!editando) payload.creado_en = new Date().toISOString()
     const { data, error } = editando
       ? await supabase.from('audiencias').update(payload).eq('id', editando.id).select('id').single()
       : await supabase.from('audiencias').insert([payload]).select('id').single()

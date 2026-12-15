@@ -536,7 +536,12 @@ function EventosTab({ casoId, puedeEditar = true }) {
 
   const agregar = async () => {
     if (!nuevo.trim()) return
-    await supabase.from('events').insert([{ case_id: casoId, descripcion: nuevo, tipo }])
+    await supabase.from('events').insert([{
+      case_id: casoId,
+      descripcion: nuevo,
+      tipo,
+      creado_en: new Date().toISOString(),
+    }])
     setNuevo('')
     fetchEventos()
   }
@@ -585,6 +590,7 @@ function EtapasTab({ casoId, autorId = null, foco = null, puedeBorrar = true, pu
   const [modalNueva, setModalNueva] = useState(false)
   const [nueva, setNueva] = useState({ nombre: '', notas: '' })
   const [nuevaTarea, setNuevaTarea] = useState({})
+  const [fechaNuevaTarea, setFechaNuevaTarea] = useState({})
   const [terminoNuevaTarea, setTerminoNuevaTarea] = useState({})
   const [subiendoStage, setSubiendoStage] = useState(null)
   const [subiendoTarea, setSubiendoTarea] = useState(null)
@@ -658,7 +664,10 @@ function EtapasTab({ casoId, autorId = null, foco = null, puedeBorrar = true, pu
   const guardarCampo = async (id, campos) => {
     const payload = { ...campos }
     if (Object.prototype.hasOwnProperty.call(campos, 'notas')) {
-      payload.notas_en = (campos.notas || '').trim() ? new Date().toISOString() : null
+      const texto = (campos.notas || '').trim()
+      const actual = etapas.find((e) => e.id === id)
+      if (!texto) payload.notas_en = null
+      else if (!actual?.notas_en) payload.notas_en = new Date().toISOString()
     }
     await supabase.from('case_stages').update(payload).eq('id', id)
     fetchTodo()
@@ -954,12 +963,14 @@ function EtapasTab({ casoId, autorId = null, foco = null, puedeBorrar = true, pu
   const agregarTareaEtapa = async (stageId) => {
     const titulo = (nuevaTarea[stageId] || '').trim()
     if (!titulo) return
-    const fecha = terminoNuevaTarea[stageId] || null
+    const fecha = fechaNuevaTarea[stageId] || null
+    const termino = terminoNuevaTarea[stageId] || null
     const { error } = await insertarTarea({
       case_id: casoId,
       stage_id: stageId,
       titulo,
-      fecha_termino: fecha,
+      fecha,
+      fecha_termino: termino,
       creado_por: autorId,
     })
     if (error) {
@@ -967,8 +978,15 @@ function EtapasTab({ casoId, autorId = null, foco = null, puedeBorrar = true, pu
       return
     }
     setNuevaTarea({ ...nuevaTarea, [stageId]: '' })
+    setFechaNuevaTarea({ ...fechaNuevaTarea, [stageId]: '' })
     setTerminoNuevaTarea({ ...terminoNuevaTarea, [stageId]: '' })
     fetchTodo()
+  }
+
+  const guardarFechaTarea = async (tarea, fecha) => {
+    const { error } = await supabase.from('tasks').update({ fecha: fecha || null }).eq('id', tarea.id)
+    if (error) alert('No se pudo guardar la fecha: ' + error.message)
+    else fetchTodo()
   }
 
   const guardarTerminoTarea = async (tarea, fecha) => {
@@ -1317,13 +1335,28 @@ function EtapasTab({ casoId, autorId = null, foco = null, puedeBorrar = true, pu
                           </div>
                           <div style={styles.terminoFila}>
                             {puedeEditar && (
-                              <input
-                                type="date"
-                                title="Término de la tarea"
-                                value={t.fecha_termino || ''}
-                                onChange={e => guardarTerminoTarea(t, e.target.value)}
-                                style={{ ...styles.input, width: '142px', padding: '4px 8px', fontSize: '12px' }}
-                              />
+                              <label style={styles.fechaMini}>
+                                Fecha judicial
+                                <input
+                                  type="date"
+                                  title="Fecha judicial mencionada. No cambia el día en que se registró la tarea."
+                                  value={t.fecha || ''}
+                                  onChange={e => guardarFechaTarea(t, e.target.value)}
+                                  style={{ ...styles.input, width: '142px', padding: '4px 8px', fontSize: '12px' }}
+                                />
+                              </label>
+                            )}
+                            {puedeEditar && (
+                              <label style={styles.fechaMini}>
+                                Término
+                                <input
+                                  type="date"
+                                  title="Término de la tarea"
+                                  value={t.fecha_termino || ''}
+                                  onChange={e => guardarTerminoTarea(t, e.target.value)}
+                                  style={{ ...styles.input, width: '142px', padding: '4px 8px', fontSize: '12px' }}
+                                />
+                              </label>
                             )}
                             <BotonAvisoTermino
                               registro={t}
@@ -1398,13 +1431,26 @@ function EtapasTab({ casoId, autorId = null, foco = null, puedeBorrar = true, pu
                           onChange={e => setNuevaTarea({ ...nuevaTarea, [etapa.id]: e.target.value })}
                           onKeyDown={e => e.key === 'Enter' && agregarTareaEtapa(etapa.id)}
                         />
-                        <input
-                          type="date"
-                          title="Término"
-                          style={{ ...styles.input, width: '150px' }}
-                          value={terminoNuevaTarea[etapa.id] || ''}
-                          onChange={e => setTerminoNuevaTarea({ ...terminoNuevaTarea, [etapa.id]: e.target.value })}
-                        />
+                        <label style={styles.fechaMini}>
+                          Fecha judicial
+                          <input
+                            type="date"
+                            title="Fecha judicial mencionada. No cambia el día en que se registró la tarea."
+                            style={{ ...styles.input, width: '150px' }}
+                            value={fechaNuevaTarea[etapa.id] || ''}
+                            onChange={e => setFechaNuevaTarea({ ...fechaNuevaTarea, [etapa.id]: e.target.value })}
+                          />
+                        </label>
+                        <label style={styles.fechaMini}>
+                          Término
+                          <input
+                            type="date"
+                            title="Término"
+                            style={{ ...styles.input, width: '150px' }}
+                            value={terminoNuevaTarea[etapa.id] || ''}
+                            onChange={e => setTerminoNuevaTarea({ ...terminoNuevaTarea, [etapa.id]: e.target.value })}
+                          />
+                        </label>
                         <button style={styles.btnAgregarMini} onClick={() => agregarTareaEtapa(etapa.id)}>
                           <Plus size={16} />
                         </button>
@@ -1551,6 +1597,7 @@ function TareasTab({ casoId, autorId = null, foco = null, puedeBorrar = true, pu
   const [tareas, setTareas] = useState([])
   const [docsPorTarea, setDocsPorTarea] = useState({})
   const [nueva, setNueva] = useState('')
+  const [fechaNueva, setFechaNueva] = useState('')
   const [terminoNueva, setTerminoNueva] = useState('')
   const [subiendoTarea, setSubiendoTarea] = useState(null)
   const [enviandoTermino, setEnviandoTermino] = useState(null)
@@ -1587,6 +1634,7 @@ function TareasTab({ casoId, autorId = null, foco = null, puedeBorrar = true, pu
     const { error } = await insertarTarea({
       case_id: casoId,
       titulo: nueva,
+      fecha: fechaNueva || null,
       fecha_termino: terminoNueva || null,
       creado_por: autorId,
     })
@@ -1595,8 +1643,15 @@ function TareasTab({ casoId, autorId = null, foco = null, puedeBorrar = true, pu
       return
     }
     setNueva('')
+    setFechaNueva('')
     setTerminoNueva('')
     fetchTareas()
+  }
+
+  const guardarFecha = async (tarea, fecha) => {
+    const { error } = await supabase.from('tasks').update({ fecha: fecha || null }).eq('id', tarea.id)
+    if (error) alert('No se pudo guardar la fecha: ' + error.message)
+    else fetchTareas()
   }
 
   const guardarTermino = async (tarea, fecha) => {
@@ -1689,7 +1744,14 @@ function TareasTab({ casoId, autorId = null, foco = null, puedeBorrar = true, pu
       {puedeEditar && (
         <div style={styles.inputRow}>
           <input style={{ ...styles.input, flex: 1 }} placeholder="Nueva tarea general del caso..." value={nueva} onChange={e => setNueva(e.target.value)} onKeyDown={e => e.key === 'Enter' && agregar()} />
-          <input type="date" title="Término" style={{ ...styles.input, width: '150px' }} value={terminoNueva} onChange={e => setTerminoNueva(e.target.value)} />
+          <label style={styles.fechaMini}>
+            Fecha judicial
+            <input type="date" title="Fecha judicial mencionada. No cambia el día en que se registró la tarea." style={{ ...styles.input, width: '150px' }} value={fechaNueva} onChange={e => setFechaNueva(e.target.value)} />
+          </label>
+          <label style={styles.fechaMini}>
+            Término
+            <input type="date" title="Término" style={{ ...styles.input, width: '150px' }} value={terminoNueva} onChange={e => setTerminoNueva(e.target.value)} />
+          </label>
           <button style={styles.btnAgregar} onClick={agregar}><Plus size={18} /> Agregar</button>
         </div>
       )}
@@ -1727,13 +1789,28 @@ function TareasTab({ casoId, autorId = null, foco = null, puedeBorrar = true, pu
               </div>
               <div style={styles.terminoFila}>
                 {puedeEditar && (
-                  <input
-                    type="date"
-                    title="Término de la tarea"
-                    value={t.fecha_termino || ''}
-                    onChange={e => guardarTermino(t, e.target.value)}
-                    style={{ ...styles.input, width: '142px', padding: '4px 8px', fontSize: '12px' }}
-                  />
+                  <label style={styles.fechaMini}>
+                    Fecha judicial
+                    <input
+                      type="date"
+                      title="Fecha judicial mencionada. No cambia el día en que se registró la tarea."
+                      value={t.fecha || ''}
+                      onChange={e => guardarFecha(t, e.target.value)}
+                      style={{ ...styles.input, width: '142px', padding: '4px 8px', fontSize: '12px' }}
+                    />
+                  </label>
+                )}
+                {puedeEditar && (
+                  <label style={styles.fechaMini}>
+                    Término
+                    <input
+                      type="date"
+                      title="Término de la tarea"
+                      value={t.fecha_termino || ''}
+                      onChange={e => guardarTermino(t, e.target.value)}
+                      style={{ ...styles.input, width: '142px', padding: '4px 8px', fontSize: '12px' }}
+                    />
+                  </label>
                 )}
                 <BotonAvisoTermino
                   registro={t}
@@ -2089,7 +2166,8 @@ const styles = {
   etapaNombreBtn: { background: 'none', border: 'none', cursor: 'pointer', textAlign: 'left', padding: 0, display: 'flex', flexDirection: 'column', gap: '2px', flex: 1 },
   etapaDetalle: { marginTop: '12px', paddingTop: '12px', borderTop: '1px solid #e9ecef', display: 'flex', flexDirection: 'column', gap: '8px' },
   etapaLabel: { fontSize: '11px', fontWeight: '700', color: '#b2bec3', textTransform: 'uppercase', marginTop: '4px' },
-  terminoFila: { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' },
+  terminoFila: { display: 'flex', alignItems: 'flex-end', gap: '8px', flexWrap: 'wrap' },
+  fechaMini: { display: 'flex', flexDirection: 'column', gap: '2px', fontSize: '10px', fontWeight: 700, color: '#8a94a6' },
   btnAvisoTermino: { display: 'inline-flex', alignItems: 'center', gap: '6px', backgroundColor: '#1a1a2e', color: '#c9a84c', border: 'none', padding: '6px 12px', borderRadius: '8px', cursor: 'pointer', fontWeight: '700', fontSize: '12px', whiteSpace: 'nowrap' },
   avisoEnviado: { display: 'inline-flex', alignItems: 'center', fontSize: '12px', fontWeight: 700, color: '#00b894', backgroundColor: '#00b89418', padding: '6px 10px', borderRadius: '8px', whiteSpace: 'nowrap' },
   avisoPendiente: { display: 'inline-flex', alignItems: 'center', fontSize: '12px', fontWeight: 700, color: '#e17055', whiteSpace: 'nowrap' },

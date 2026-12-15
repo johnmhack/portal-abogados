@@ -75,12 +75,58 @@ function formatearFecha(valor) {
   })
 }
 
+function formatoDia(fecha) {
+  const iso = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Bogota',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(fecha)
+  const [anio, mes, dia] = iso.split('-')
+  return `${dia}/${mes}/${anio}`
+}
+
+function fechaCorta(valor) {
+  const d = instante(valor)
+  if (!d) return ''
+  return formatoDia(d)
+}
+
+function fechaHora(valor) {
+  const d = instante(valor)
+  if (!d) return ''
+  const hora = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'America/Bogota',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).format(d)
+  return `${fechaCorta(valor)} ${hora}`
+}
+
+function nombreSujeto(parte) {
+  const escrito = (parte?.nombre || '').trim()
+  if (escrito) return escrito
+  const cliente = Array.isArray(parte?.clients) ? parte.clients[0] : parte?.clients
+  return `${cliente?.nombre || ''} ${cliente?.apellido || ''}`.trim()
+}
+
+function tipoSujeto(calidad) {
+  if (calidad === 'demandante') return 'Demandante'
+  if (calidad === 'demandado') return 'Demandado'
+  return 'Parte'
+}
+
 const tipoActuacion = {
   actuacion: 'Actuación',
   audiencia: 'Audiencia',
   notificacion: 'Notificación',
   decision: 'Decisión',
   otro: 'Actuación',
+}
+
+function fechaDeCorte() {
+  return formatoDia(new Date())
 }
 
 function frasesSituacionDe(casoData, entradas) {
@@ -91,10 +137,21 @@ function frasesSituacionDe(casoData, entradas) {
       : 'El proceso se encuentra cerrado.')
     : 'El proceso se encuentra en trámite.'
 
-  const ultima = [...entradas].reverse().find((e) => formatearFecha(e.fecha)) || entradas[entradas.length - 1] || null
-  const fecha = ultima ? formatearFecha(ultima.fecha) : null
-  const ultimaTexto = ultima
-    ? `Al ${fecha || 'la fecha más reciente'}, ${ultima.etiqueta}: ${ultima.titulo}`
+  const ultima = (entradas || []).reduce((mejor, entrada) => {
+    const marca = tiempoEntrada(entrada.registro) ?? tiempoEntrada(entrada.fecha)
+    if (marca == null) return mejor
+    if (!mejor) return entrada
+    const previa = tiempoEntrada(mejor.registro) ?? tiempoEntrada(mejor.fecha)
+    return marca >= previa ? entrada : mejor
+  }, null)
+  const contenido = (ultima?.anotacion || '').trim() || ultima?.actuacion || ''
+  const judicialPropia = ultima?.esJudicial ? fechaCorta(ultima.fecha) : ''
+  const registro = ultima ? fechaCorta(ultima.registro) : ''
+  const notaJudicial = judicialPropia && registro && judicialPropia !== registro
+    ? ` Fecha judicial: ${judicialPropia}.`
+    : ''
+  const ultimaTexto = ultima && contenido
+    ? `Con corte al ${fechaDeCorte()}, la última actuación registrada corresponde a: «${contenido}».${notaJudicial}`
     : null
 
   return { estado, ultima: ultimaTexto }
@@ -114,86 +171,323 @@ function notasPropiasEtapa(etapa) {
   return notas
 }
 
-function entradasDelCaso(eventos, tareasLista, etapasLista, audienciasPasadas, documentos = []) {
-  const nombreEtapa = {}
+const estadoEtapaLabel = {
+  pendiente: 'Pendiente',
+  en_proceso: 'En curso',
+  completado: 'Completada',
+  omitido: 'Omitida',
+}
+
+function filaActuacion({ id, fecha, actuacion, anotacion, inicioTermino, finTermino, registro, orden = 0, esJudicial = false, etapaOrigen = '', tipo = '' }) {
+  const texto = (anotacion || '').trim()
+  const clase = tipo || actuacion
+  return {
+    id,
+    fecha: fecha || null,
+    actuacion: clase,
+    tipo: clase,
+    etapaOrigen: (etapaOrigen || '').trim(),
+    anotacion: texto,
+    inicioTermino: inicioTermino || null,
+    finTermino: finTermino || null,
+    registro: registro || null,
+    esJudicial: !!esJudicial && !!fecha,
+    orden,
+    etiqueta: clase,
+    titulo: texto || clase,
+  }
+}
+
+function resumenDeEtapas(etapasLista) {
+  return [...(etapasLista || [])]
+    .sort((a, b) => (a.orden ?? 0) - (b.orden ?? 0))
+    .map((etapa) => {
+      const propia = notasPropiasEtapa(etapa)
+      const descriptiva = (etapa.notas || '').trim()
+      return {
+        id: etapa.id,
+        nombre: (etapa.nombre || '').trim() || 'Etapa',
+        fecha: etapa.fecha || null,
+        termino: etapa.fecha_termino || null,
+        estado: estadoEtapaLabel[etapa.estado] || etapa.estado || '—',
+        nota: propia || descriptiva,
+        visible: !!(
+          propia
+          || etapa.fecha
+          || etapa.fecha_termino
+          || etapa.estado === 'en_proceso'
+          || etapa.estado === 'completado'
+        ),
+      }
+    })
+    .filter((etapa) => etapa.visible)
+}
+
+function textoFechaJudicial(entrada) {
+  if (!entrada?.esJudicial) return '—'
+  return fechaCorta(entrada.fecha) || '—'
+}
+
+function altoCorteInforme(raiz) {
+  const ancho = raiz.getBoundingClientRect().width
+  if (!ancho) return 0
+  const altoMm = 210 - 12 - 34
+  const anchoMm = 297 - 12 - 12
+  const escala = 2
+  return Math.floor(ancho * escala * (altoMm / anchoMm)) / escala
+}
+
+function topEnInforme(el, raiz) {
+  return el.getBoundingClientRect().top - raiz.getBoundingClientRect().top
+}
+
+function trocearTextoAlto(el, alto) {
+  const holgura = 28
+  if (el.getBoundingClientRect().height <= alto - holgura) return
+  const palabras = (el.textContent || '').trim().split(/\s+/).filter(Boolean)
+  if (palabras.length < 12) return
+  const medio = Math.ceil(palabras.length / 2)
+  const estilo = 'display:block;margin:0 0 6px;padding:0;'
+  const izquierda = document.createElement('div')
+  const derecha = document.createElement('div')
+  izquierda.className = 'pdf-trozo'
+  derecha.className = 'pdf-trozo'
+  izquierda.setAttribute('style', estilo)
+  derecha.setAttribute('style', estilo)
+  izquierda.textContent = palabras.slice(0, medio).join(' ')
+  derecha.textContent = palabras.slice(medio).join(' ')
+  el.replaceWith(izquierda, derecha)
+  trocearTextoAlto(izquierda, alto)
+  trocearTextoAlto(derecha, alto)
+}
+
+function partirTextosAltos(raiz, alto) {
+  ;[...raiz.querySelectorAll('.pdf-texto, .bloque-print p')].forEach((p) => trocearTextoAlto(p, alto))
+}
+
+function empujarSiCruza(el, raiz, alto) {
+  if (el.closest('table')) return false
+  const holgura = 18
+  const rect = el.getBoundingClientRect()
+  const altoEl = rect.height
+  if (altoEl <= 0 || altoEl > alto - holgura) return false
+  const top = topEnInforme(el, raiz)
+  const offset = ((top % alto) + alto) % alto
+  if (offset > 1 && offset + altoEl > alto - holgura) {
+    const espacio = document.createElement('div')
+    espacio.className = 'pdf-espacio'
+    espacio.setAttribute('style', `display:block;height:${Math.ceil(alto - offset)}px;margin:0;padding:0;border:0;background:#ffffff;`)
+    el.before(espacio)
+    return true
+  }
+  return false
+}
+
+function empujarBloquesInforme(raiz, alto) {
+  const selector = '.pdf-cabecera, .bloque-print, .aud-box-print, .pdf-trozo, h2, h3, p'
+  for (let guard = 0; guard < 50; guard += 1) {
+    const candidatos = [...raiz.querySelectorAll(selector)]
+    const cruzado = candidatos.find((el) => empujarSiCruza(el, raiz, alto))
+    if (!cruzado) return
+  }
+}
+
+function anclaDelBloque(tabla) {
+  let ancla = tabla
+  let previo = tabla.previousElementSibling
+  while (previo && (previo.classList.contains('pdf-espacio') || (previo.tagName === 'P' && previo.getBoundingClientRect().height < 90))) {
+    if (!previo.classList.contains('pdf-espacio')) ancla = previo
+    previo = previo.previousElementSibling
+  }
+  if (previo && (previo.tagName === 'H2' || previo.tagName === 'H3')) ancla = previo
+  return ancla
+}
+
+function partirTablasInforme(raiz, alto) {
+  if (!alto) return
+  const holgura = 18
+  raiz.querySelectorAll('table.tabla-informe').forEach((inicial) => {
+    let tabla = inicial
+    for (let guard = 0; tabla && guard < 40; guard += 1) {
+      const raizTop = raiz.getBoundingClientRect().top
+      const cuerpo = tabla.tBodies[0]
+      const primera = cuerpo?.rows[0]
+      if (primera && !tabla.dataset.empujada) {
+        const theadAlto = tabla.tHead ? tabla.tHead.getBoundingClientRect().height : 0
+        const rect = primera.getBoundingClientRect()
+        const top = rect.top - raizTop
+        const offset = ((top % alto) + alto) % alto
+        const inicioTabla = tabla.getBoundingClientRect().top - raizTop
+        const offsetTabla = ((inicioTabla % alto) + alto) % alto
+        const cabe = theadAlto + rect.height <= alto - holgura
+        const ancla = anclaDelBloque(tabla)
+        const inicioAncla = ancla.getBoundingClientRect().top - raizTop
+        const offsetAncla = ((inicioAncla % alto) + alto) % alto
+        if (cabe && offsetAncla > 8 && offset + rect.height > alto - holgura) {
+          const espacio = document.createElement('div')
+          espacio.className = 'pdf-espacio'
+          espacio.setAttribute('style', `display:block;height:${Math.ceil(alto - offsetAncla)}px;margin:0;padding:0;border:0;background:#ffffff;`)
+          let hueco = ancla.nextElementSibling
+          while (hueco && hueco !== tabla && hueco.classList.contains('pdf-espacio')) {
+            const siguiente = hueco.nextElementSibling
+            hueco.remove()
+            hueco = siguiente
+          }
+          ancla.before(espacio)
+          tabla.dataset.empujada = '1'
+          continue
+        }
+      }
+      const filas = [...(cuerpo?.rows || [])]
+      let corte = null
+      for (const fila of filas) {
+        if (!fila.previousElementSibling) continue
+        const rect = fila.getBoundingClientRect()
+        const top = rect.top - raizTop
+        const offset = ((top % alto) + alto) % alto
+        if (offset > 1 && offset + rect.height > alto - holgura && rect.height <= alto - holgura) {
+          const finPrevio = fila.previousElementSibling.getBoundingClientRect().bottom - raizTop
+          corte = { fila, resto: Math.max(0, top - offset + alto - finPrevio) }
+          break
+        }
+      }
+      if (!corte) break
+      const nueva = document.createElement('table')
+      nueva.className = tabla.className
+      const estilo = tabla.getAttribute('style')
+      if (estilo) nueva.setAttribute('style', estilo)
+      const columnas = tabla.querySelector('colgroup')
+      if (columnas) nueva.appendChild(columnas.cloneNode(true))
+      if (tabla.tHead) nueva.appendChild(tabla.tHead.cloneNode(true))
+      const nuevoCuerpo = document.createElement('tbody')
+      nueva.appendChild(nuevoCuerpo)
+      let mover = corte.fila
+      while (mover) {
+        const siguiente = mover.nextElementSibling
+        nuevoCuerpo.appendChild(mover)
+        mover = siguiente
+      }
+      const espacio = document.createElement('div')
+      espacio.className = 'pdf-espacio'
+      espacio.setAttribute('style', `display:block;height:${Math.ceil(corte.resto)}px;margin:0;padding:0;border:0;background:#ffffff;`)
+      tabla.after(espacio, nueva)
+      tabla = nueva
+    }
+  })
+}
+
+function prepararPaginasInforme(raiz) {
+  const alto = altoCorteInforme(raiz)
+  if (!alto) return
+  partirTextosAltos(raiz, alto)
+  for (let vuelta = 0; vuelta < 4; vuelta += 1) {
+    empujarBloquesInforme(raiz, alto)
+    partirTablasInforme(raiz, alto)
+  }
+}
+
+function fechaPropia(valor) {
+  const texto = String(valor || '').trim()
+  return texto ? valor : null
+}
+
+function radicadoVisible(valor) {
+  const texto = String(valor || '').trim()
+  const oficial = texto.match(/^(\d{23})(?:\s*[-–]\s*\d+|\s*\(\d+\))?$/)
+  return oficial ? oficial[1] : texto
+}
+
+function esCargaDelProceso(apertura, creado) {
+  const a = tiempoEntrada(apertura)
+  const b = tiempoEntrada(creado)
+  if (a == null || b == null) return false
+  return Math.abs(a - b) < 2000
+}
+
+function documentosPorRegistro(lista) {
+  return [...(lista || [])].sort((a, b) => {
+    const ta = tiempoEntrada(a.creado_en)
+    const tb = tiempoEntrada(b.creado_en)
+    if (ta == null && tb == null) return 0
+    if (ta == null) return 1
+    if (tb == null) return -1
+    return ta - tb
+  })
+}
+
+function entradasDelCaso(eventos, tareasLista, etapasLista, audienciasPasadas) {
+  const etapaPorId = {}
   etapasLista.forEach((e) => {
-    nombreEtapa[e.id] = e.nombre
+    etapaPorId[e.id] = e
   })
   const items = []
 
   etapasLista.forEach((e) => {
     const nombre = (e.nombre || '').trim()
     const notas = notasPropiasEtapa(e)
-    if (!nombre || !notas) return
-    const cuando = e.notas_en || e.creado_en || null
-    items.push({
+    if (!notas) return
+    const cuando = e.notas_en || null
+    items.push(filaActuacion({
       id: `nota-${e.id}`,
-      fecha: cuando,
-      subida: cuando,
-      orden: e.orden ?? 0,
-      titulo: notas,
-      etiqueta: `Nota · ${nombre}`,
-    })
+      fecha: null,
+      esJudicial: false,
+      tipo: 'Nota',
+      etapaOrigen: nombre,
+      anotacion: notas,
+      registro: cuando,
+      orden: 2,
+    }))
   })
 
   eventos.forEach((e) => {
-    const titulo = (e.descripcion || '').trim()
-    if (!titulo) return
-    items.push({
+    const anotacion = (e.descripcion || '').trim()
+    if (!anotacion) return
+    items.push(filaActuacion({
       id: `evt-${e.id}`,
-      fecha: e.creado_en || null,
-      subida: e.creado_en || null,
-      orden: 0,
-      titulo,
-      etiqueta: tipoActuacion[e.tipo] || 'Actuación',
-    })
+      fecha: null,
+      esJudicial: false,
+      tipo: tipoActuacion[e.tipo] || 'Actuación',
+      anotacion,
+      registro: e.creado_en || null,
+    }))
   })
 
   tareasLista.forEach((t) => {
     const titulo = (t.titulo || '').trim()
     if (!titulo) return
-    items.push({
+    const etapa = t.stage_id ? etapaPorId[t.stage_id] : null
+    const subida = t.creado_en || null
+    const judicial = fechaPropia(t.fecha)
+    items.push(filaActuacion({
       id: `task-${t.id}`,
-      fecha: t.creado_en || null,
-      subida: t.creado_en || null,
-      orden: 0,
-      titulo,
-      etiqueta: (t.stage_id && nombreEtapa[t.stage_id]) || 'Tarea',
-    })
-  })
-
-  documentos.forEach((doc) => {
-    const titulo = (doc.nombre || '').trim()
-    if (!titulo) return
-    const etapa = doc.stage_id ? nombreEtapa[doc.stage_id] : ''
-    items.push({
-      id: `doc-${doc.id}`,
-      fecha: doc.creado_en || null,
-      subida: doc.creado_en || null,
-      orden: 1,
-      titulo,
-      etiqueta: etapa ? `Archivo · ${etapa}` : 'Archivo',
-    })
+      fecha: judicial,
+      esJudicial: !!judicial,
+      tipo: 'Tarea',
+      etapaOrigen: (etapa?.nombre || '').trim(),
+      anotacion: titulo,
+      finTermino: t.fecha_termino,
+      registro: subida,
+    }))
   })
 
   audienciasPasadas.forEach((a) => {
-    const cuando = a.creado_en || a.fecha_hora || null
     const cita = a.fecha_hora ? formatearFecha(a.fecha_hora) : ''
-    const titulo = [a.titulo, cita ? `Cita ${cita}` : '', a.lugar].filter(Boolean).join(' · ')
-    if (!titulo) return
-    items.push({
+    const anotacion = [a.titulo, cita ? `Cita ${cita}` : '', a.lugar].filter(Boolean).join(' · ')
+    if (!anotacion) return
+    const cuando = a.creado_en || null
+    items.push(filaActuacion({
       id: `aud-${a.id}`,
-      fecha: cuando,
-      subida: cuando,
-      orden: 0,
-      titulo,
-      etiqueta: 'Audiencia',
-    })
+      fecha: a.fecha_hora || null,
+      esJudicial: !!a.fecha_hora,
+      tipo: 'Audiencia',
+      anotacion,
+      registro: cuando,
+    }))
   })
 
   return items.sort((a, b) => {
-    const ta = tiempoEntrada(a.subida)
-    const tb = tiempoEntrada(b.subida)
+    const ta = tiempoEntrada(a.registro) ?? tiempoEntrada(a.fecha)
+    const tb = tiempoEntrada(b.registro) ?? tiempoEntrada(b.fecha)
     if (ta == null && tb == null) return (a.orden ?? 0) - (b.orden ?? 0)
     if (ta == null) return 1
     if (tb == null) return -1
@@ -216,6 +510,8 @@ export default function InformeCliente({ casoId, autorId = null, onClose }) {
   const [destino, setDestino] = useState('cliente')
   const [logoSrc, setLogoSrc] = useState('/logo-sar.png')
   const [docsCaso, setDocsCaso] = useState([])
+  const [partes, setPartes] = useState([])
+  const [tipoProceso, setTipoProceso] = useState('')
   const [incluirEtapa, setIncluirEtapa] = useState(false)
   const [etapaEnvioId, setEtapaEnvioId] = useState('')
   const [docsMarcados, setDocsMarcados] = useState({})
@@ -242,7 +538,7 @@ export default function InformeCliente({ casoId, autorId = null, onClose }) {
       casoData = full.data
     }
 
-    const [{ data: etapasData }, { data: tareasData }, { data: eventosData }, { data: auds }, { data: docsData }] = await Promise.all([
+    const [{ data: etapasData }, { data: tareasData }, { data: eventosData }, { data: auds }, { data: docsData }, { data: partesData }] = await Promise.all([
       (async () => {
         const conPlantilla = await supabase
           .from('case_stages')
@@ -256,11 +552,21 @@ export default function InformeCliente({ casoId, autorId = null, onClose }) {
           .eq('case_id', casoId)
           .order('orden', { ascending: true })
       })(),
-      supabase
-        .from('tasks')
-        .select('id, titulo, completado, stage_id, creado_en, fecha_completado')
-        .eq('case_id', casoId)
-        .order('creado_en', { ascending: true }),
+      (async () => {
+        const conFecha = await supabase
+          .from('tasks')
+          .select('id, titulo, completado, stage_id, creado_en, fecha, fecha_completado, fecha_termino')
+          .eq('case_id', casoId)
+          .order('creado_en', { ascending: true })
+        if (!conFecha.error) return conFecha
+        const msg = conFecha.error.message || ''
+        if (!/column|schema cache/i.test(msg) || !/\bfecha\b/i.test(msg)) return conFecha
+        return supabase
+          .from('tasks')
+          .select('id, titulo, completado, stage_id, creado_en, fecha_completado, fecha_termino')
+          .eq('case_id', casoId)
+          .order('creado_en', { ascending: true })
+      })(),
       supabase
         .from('events')
         .select('id, descripcion, tipo, creado_en')
@@ -277,6 +583,11 @@ export default function InformeCliente({ casoId, autorId = null, onClose }) {
         .select('id, nombre, stage_id, task_id, creado_en')
         .eq('case_id', casoId)
         .order('creado_en', { ascending: true }),
+      supabase
+        .from('case_parties')
+        .select('id, nombre, calidad, clients(nombre, apellido)')
+        .eq('case_id', casoId)
+        .order('creado_en', { ascending: true }),
     ])
 
     const etapasLista = etapasData || []
@@ -284,7 +595,16 @@ export default function InformeCliente({ casoId, autorId = null, onClose }) {
     const eventosLista = eventosData || []
     const todasAud = auds || []
     const audiencia = todasAud.find((a) => a.fecha_hora >= ahora) || null
-    const entradasIni = entradasDelCaso(eventosLista, tareasLista, etapasLista, todasAud, docsData || [])
+    const entradasIni = entradasDelCaso(eventosLista, tareasLista, etapasLista, todasAud)
+    let tipoNombre = ''
+    if (casoData?.process_type_id) {
+      const { data: tipo } = await supabase
+        .from('process_types')
+        .select('nombre')
+        .eq('id', casoData.process_type_id)
+        .maybeSingle()
+      tipoNombre = tipo?.nombre || ''
+    }
     const frasesIni = frasesSituacionDe(casoData, entradasIni)
 
     setCaso(casoData)
@@ -294,6 +614,8 @@ export default function InformeCliente({ casoId, autorId = null, onClose }) {
     setAudienciasHechas(todasAud)
     setProximaAudiencia(audiencia)
     setDocsCaso(docsData || [])
+    setPartes(partesData || [])
+    setTipoProceso(tipoNombre)
     setOpciones({
       descripcion: !!(casoData?.descripcion || '').trim(),
       situacion: true,
@@ -302,8 +624,13 @@ export default function InformeCliente({ casoId, autorId = null, onClose }) {
         ultima: !!frasesIni.ultima,
       },
       avance: true,
+      resumen: etapasLista.length > 0,
       cronologia: entradasIni.length > 0,
       cronologiaIds: Object.fromEntries(entradasIni.map((e) => [e.id, true])),
+      sujetos: true,
+      sujetoIds: Object.fromEntries((partesData || []).map((p) => [p.id, true])),
+      documentos: (docsData || []).length > 0,
+      documentoIds: Object.fromEntries((docsData || []).map((d) => [d.id, true])),
       audiencia: !!audiencia,
     })
     setLoading(false)
@@ -367,9 +694,11 @@ export default function InformeCliente({ casoId, autorId = null, onClose }) {
     return { completadas, enCurso, progreso, situacion, tareaActual }
   }, [etapas, caso?.status, tareasPorEtapa])
 
+  const etapasResumen = useMemo(() => resumenDeEtapas(etapas), [etapas])
+
   const entradas = useMemo(
-    () => entradasDelCaso(actuaciones, tareas, etapas, audienciasHechas, docsCaso),
-    [actuaciones, tareas, etapas, audienciasHechas, docsCaso]
+    () => entradasDelCaso(actuaciones, tareas, etapas, audienciasHechas),
+    [actuaciones, tareas, etapas, audienciasHechas]
   )
 
   const entradasVisibles = useMemo(() => {
@@ -401,8 +730,10 @@ export default function InformeCliente({ casoId, autorId = null, onClose }) {
 
   const cliente = caso.clients
   const abogado = nombreCompleto(caso.users)
-  const juzgado = caso.juzgados?.nombre
-    ? `${caso.juzgados.nombre}${caso.juzgados.ciudad ? ` (${caso.juzgados.ciudad})` : ''}`
+  const nombreDespacho = (caso.juzgados?.nombre || '').trim()
+  const ciudadDespacho = (caso.juzgados?.ciudad || '').trim()
+  const juzgado = nombreDespacho
+    ? (ciudadDespacho ? `${nombreDespacho} (${ciudadDespacho})` : nombreDespacho)
     : null
 
   const ocupadoPdf = generandoPdf || enviandoPdf
@@ -431,13 +762,15 @@ export default function InformeCliente({ casoId, autorId = null, onClose }) {
     clone.style.overflow = 'visible'
     clone.style.boxShadow = 'none'
     clone.style.borderRadius = '0'
-    clone.style.width = '720px'
+    clone.style.boxSizing = 'border-box'
+    clone.style.width = '273mm'
+    clone.style.maxWidth = '273mm'
     clone.style.padding = '28px'
     clone.style.background = '#fff'
     clone.style.margin = '0'
 
     const wrap = document.createElement('div')
-    wrap.style.cssText = 'position:fixed;left:-10000px;top:0;width:720px;background:#fff;z-index:-1;'
+    wrap.style.cssText = 'position:fixed;left:-12000px;top:0;width:273mm;background:#fff;z-index:-1;'
     wrap.appendChild(clone)
     document.body.appendChild(wrap)
 
@@ -460,14 +793,22 @@ export default function InformeCliente({ casoId, autorId = null, onClose }) {
       const pie2 = 'Documento confidencial. Uso exclusivo del cliente y del despacho.'
       const pie3 = lineaContactoDespacho()
 
+      prepararPaginasInforme(clone)
+
       const worker = html2pdf()
         .set({
           margin: [12, 12, 34, 12],
           filename: archivo,
           image: { type: 'jpeg', quality: 0.98 },
-          html2canvas: { scale: 2, useCORS: true, logging: false, backgroundColor: '#ffffff' },
-          jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
-          pagebreak: { mode: ['css', 'legacy'], avoid: ['.bloque-print', '.aud-box-print', '.crono-row-print'] },
+          html2canvas: {
+            scale: 2,
+            useCORS: true,
+            logging: false,
+            backgroundColor: '#ffffff',
+            windowWidth: Math.max(1200, Math.ceil(clone.scrollWidth)),
+          },
+          jsPDF: { unit: 'mm', format: 'a4', orientation: 'landscape' },
+          pagebreak: { mode: [] },
         })
         .from(clone)
 
@@ -669,6 +1010,33 @@ export default function InformeCliente({ casoId, autorId = null, onClose }) {
     }))
   }
 
+  const toggleDocumentos = () => {
+    setOpciones((prev) => {
+      if (prev.documentos) return { ...prev, documentos: false }
+      const alguna = Object.values(prev.documentoIds || {}).some(Boolean)
+      if (alguna) return { ...prev, documentos: true }
+      return {
+        ...prev,
+        documentos: true,
+        documentoIds: Object.fromEntries(docsCaso.map((d) => [d.id, true])),
+      }
+    })
+  }
+
+  const toggleDocumento = (id) => {
+    setOpciones((prev) => ({
+      ...prev,
+      documentoIds: { ...prev.documentoIds, [id]: !prev.documentoIds[id] },
+    }))
+  }
+
+  const toggleSujeto = (id) => {
+    setOpciones((prev) => ({
+      ...prev,
+      sujetoIds: { ...prev.sujetoIds, [id]: !prev.sujetoIds[id] },
+    }))
+  }
+
   const toggleSituacion = () => {
     setOpciones((prev) => {
       if (prev.situacion) return { ...prev, situacion: false }
@@ -693,7 +1061,38 @@ export default function InformeCliente({ casoId, autorId = null, onClose }) {
   }
 
   const entradasMarcadas = Object.values(opciones.cronologiaIds || {}).filter(Boolean).length
+  const docsMarcadosInforme = Object.values(opciones.documentoIds || {}).filter(Boolean).length
   const docsDeEtapa = etapaEnvioId ? docsCaso.filter((d) => d.stage_id === etapaEnvioId) : []
+  const clienteObj = Array.isArray(cliente) ? cliente[0] : cliente
+  const nombreCliente = `${clienteObj?.nombre || ''} ${clienteObj?.apellido || ''}`.trim()
+  const pesoSujeto = { demandante: 0, demandado: 1 }
+  const partesVisibles = !opciones.sujetos
+    ? []
+    : (partes.length
+      ? partes
+        .filter((p) => opciones.sujetoIds?.[p.id])
+        .slice()
+        .sort((a, b) => (pesoSujeto[a.calidad] ?? 9) - (pesoSujeto[b.calidad] ?? 9))
+        .map((p) => ({
+          id: p.id,
+          tipo: tipoSujeto(p.calidad),
+          nombre: nombreSujeto(p) || '—',
+        }))
+      : (nombreCliente ? [{ id: 'cliente-caso', tipo: 'Cliente', nombre: nombreCliente }] : []))
+  const docsOrdenados = documentosPorRegistro(docsCaso)
+  const docsVisibles = opciones.documentos
+    ? docsOrdenados.filter((d) => opciones.documentoIds?.[d.id] && (d.nombre || '').trim())
+    : []
+  const filasDatos = [
+    ['Fecha de radicación', esCargaDelProceso(caso.fecha_apertura, caso.creado_en) ? 'Sin fecha de radicación' : (fechaCorta(caso.fecha_apertura) || '—')],
+    ['Radicado', radicadoVisible(caso.numero_radicado) || '—'],
+    ['Despacho', juzgado || '—'],
+    ['Abogado a cargo', abogado || '—'],
+    ['Tipo de proceso', tipoProceso || '—'],
+    ['Ciudad', (caso.ciudad || caso.juzgados?.ciudad || '').trim() || '—'],
+    ['Estado', statusLabel[caso.status] || caso.status || '—'],
+    ['Asunto', caso.titulo || '—'],
+  ]
   const hayDescripcion = !!(caso.descripcion || '').trim()
   const textoSituacion = [
     opciones.situacionPartes?.estado ? frasesSituacion.estado : null,
@@ -707,7 +1106,7 @@ export default function InformeCliente({ casoId, autorId = null, onClose }) {
           <div>
             <h2 style={styles.shellTitulo}>Armar informe</h2>
             <p style={styles.shellSub}>
-              Elige qué verá el cliente. Los datos del caso siempre van. Puedes adjuntar una etapa en el mismo correo.
+              El historial reúne notas, tareas y actuaciones de todas las etapas, ordenadas por la hora de registro. La etapa queda como origen. La fecha judicial, si existe, va aparte.
             </p>
           </div>
           <div style={styles.headerBtns}>
@@ -752,7 +1151,7 @@ export default function InformeCliente({ casoId, autorId = null, onClose }) {
         <div className="informe-shell-body" style={{ flex: 1, minHeight: 0 }}>
           <aside className="informe-panel" style={styles.panel}>
             <p style={styles.panelNota}>
-              Los datos del caso se incluyen siempre.
+              Los datos del proceso se incluyen siempre. El resumen de etapas conserva la fecha y la nota de cada una. El historial, al final, reúne las notas, tareas y actuaciones por fecha de registro.
             </p>
 
             <label style={{ ...styles.checkRow, opacity: hayDescripcion ? 1 : 0.55 }}>
@@ -777,7 +1176,7 @@ export default function InformeCliente({ casoId, autorId = null, onClose }) {
                 />
                 <span>
                   <strong>Situación actual</strong>
-                  <span style={styles.checkHint}>Según la fecha más reciente</span>
+                  <span style={styles.checkHint}>Según la última actuación registrada</span>
                 </span>
               </label>
               {opciones.situacion && (
@@ -801,7 +1200,7 @@ export default function InformeCliente({ casoId, autorId = null, onClose }) {
                         onChange={() => toggleParteSituacion('ultima')}
                       />
                       <span style={{ minWidth: 0, flex: 1 }}>
-                        <span style={styles.actCheckTexto}>Última fecha</span>
+                        <span style={styles.actCheckTexto}>Última actuación</span>
                         <span style={styles.radioFecha}>{frasesSituacion.ultima}</span>
                       </span>
                     </label>
@@ -819,6 +1218,86 @@ export default function InformeCliente({ casoId, autorId = null, onClose }) {
               <span><strong>Avance del proceso</strong></span>
             </label>
 
+            <label style={{ ...styles.checkRow, opacity: etapas.length ? 1 : 0.55 }}>
+              <input
+                type="checkbox"
+                checked={opciones.resumen !== false && etapas.length > 0}
+                disabled={etapas.length === 0}
+                onChange={() => patchOpciones({ resumen: !opciones.resumen })}
+              />
+              <span>
+                <strong>Resumen de etapas</strong>
+                <span style={styles.checkHint}>Fecha, estado y nota de cada etapa</span>
+              </span>
+            </label>
+
+            <div style={styles.grupo}>
+              <label style={styles.grupoCabeza}>
+                <input
+                  type="checkbox"
+                  checked={!!opciones.sujetos}
+                  onChange={() => patchOpciones({ sujetos: !opciones.sujetos })}
+                />
+                <span>
+                  <strong>Sujetos procesales</strong>
+                  <span style={styles.checkHint}>Tipo y nombre o razón social</span>
+                </span>
+              </label>
+              {opciones.sujetos && partes.length > 0 && (
+                <div style={styles.grupoCuerpo}>
+                  {partes.map((parte) => (
+                    <label key={parte.id} style={styles.entradaOpcion}>
+                      <input
+                        type="checkbox"
+                        checked={!!opciones.sujetoIds?.[parte.id]}
+                        onChange={() => toggleSujeto(parte.id)}
+                      />
+                      <span style={{ minWidth: 0, flex: 1 }}>
+                        <span style={styles.entradaFecha}>{tipoSujeto(parte.calidad)}</span>
+                        <span style={styles.actCheckTexto}>{nombreSujeto(parte) || '—'}</span>
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div style={{ ...styles.grupo, opacity: docsCaso.length ? 1 : 0.55 }}>
+              <label style={styles.grupoCabeza}>
+                <input
+                  type="checkbox"
+                  checked={opciones.documentos && docsCaso.length > 0}
+                  disabled={docsCaso.length === 0}
+                  onChange={toggleDocumentos}
+                />
+                <span>
+                  <strong>Documentos del proceso</strong>
+                  <span style={styles.checkHint}>
+                    {docsCaso.length === 0
+                      ? 'Este proceso no tiene documentos'
+                      : `${docsMarcadosInforme} de ${docsCaso.length}`}
+                  </span>
+                </span>
+              </label>
+              {opciones.documentos && docsCaso.length > 0 && (
+                <div style={styles.grupoCuerpo}>
+                  {docsOrdenados.map((doc) => (
+                    <label key={doc.id} style={styles.entradaOpcion}>
+                      <input
+                        type="checkbox"
+                        checked={!!opciones.documentoIds?.[doc.id]}
+                        onChange={() => toggleDocumento(doc.id)}
+                      />
+                      <span style={{ minWidth: 0, flex: 1 }}>
+                        <span style={styles.entradaFecha}>{fechaHora(doc.creado_en) || 'Sin fecha'}</span>
+                        <span style={styles.actCheckTexto}>{doc.nombre}</span>
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              )}
+            </div>
+
             <div style={{ ...styles.grupo, opacity: entradas.length ? 1 : 0.55 }}>
               <label style={styles.grupoCabeza}>
                 <input
@@ -828,11 +1307,11 @@ export default function InformeCliente({ casoId, autorId = null, onClose }) {
                   onChange={toggleCronologia}
                 />
                 <span>
-                  <strong>Actuaciones del proceso</strong>
+                  <strong>Historial de actuaciones y registros</strong>
                   <span style={styles.checkHint}>
                     {entradas.length === 0
-                      ? 'Todavía no hay actuaciones con fecha'
-                      : `${entradasMarcadas} de ${entradas.length} · cada movimiento queda debajo del anterior`}
+                      ? 'Todavía no hay registros'
+                      : `${entradasMarcadas} de ${entradas.length} · de la más antigua a la más nueva`}
                   </span>
                 </span>
               </label>
@@ -847,9 +1326,10 @@ export default function InformeCliente({ casoId, autorId = null, onClose }) {
                       />
                       <span style={{ minWidth: 0, flex: 1 }}>
                         <span style={styles.entradaFecha}>
-                          {formatearFecha(entrada.fecha) || 'Sin fecha'} · {entrada.etiqueta}
+                          {fechaHora(entrada.registro) || 'Sin fecha'} · {entrada.tipo}
+                          {entrada.etapaOrigen ? ` · ${entrada.etapaOrigen}` : ''}
                         </span>
-                        <span style={styles.actCheckTexto}>{entrada.titulo}</span>
+                        <span style={styles.actCheckTexto}>{entrada.anotacion || entrada.actuacion}</span>
                       </span>
                     </label>
                   ))}
@@ -931,7 +1411,7 @@ export default function InformeCliente({ casoId, autorId = null, onClose }) {
           <div className="informe-preview-wrap" style={styles.previewWrap}>
             <p style={styles.previewLabel}>Vista previa</p>
             <div style={styles.preview} className="informe-cliente-print" id="informe-cliente-contenido">
-        <div style={styles.printHeader}>
+        <div style={styles.printHeader} className="pdf-cabecera">
           <img src={logoSrc} alt="SAR Consultores Integrales" style={styles.printLogo} />
           <div>
             <p style={styles.printBrand}>SAR Consultores Integrales</p>
@@ -940,64 +1420,129 @@ export default function InformeCliente({ casoId, autorId = null, onClose }) {
           </div>
         </div>
 
-        <div style={styles.infoCaso} className="bloque-print">
-          <div style={styles.infoGrid}>
-            <div>
-              <p style={styles.infoLabel}>Cliente</p>
-              <p style={styles.infoValor}>
-                {cliente ? `${cliente.nombre} ${cliente.apellido || ''}`.trim() : '—'}
-              </p>
-            </div>
-            <div>
-              <p style={styles.infoLabel}>Asunto</p>
-              <p style={styles.infoValor}>{caso.titulo}</p>
-            </div>
-            <div>
-              <p style={styles.infoLabel}>Radicado</p>
-              <p style={styles.infoValor}>{caso.numero_radicado || 'En trámite'}</p>
-            </div>
-            <div>
-              <p style={styles.infoLabel}>Ciudad</p>
-              <p style={styles.infoValor}>{caso.ciudad || caso.juzgados?.ciudad || '—'}</p>
-            </div>
-            <div>
-              <p style={styles.infoLabel}>Estado del caso</p>
-              <p style={styles.infoValor}>{statusLabel[caso.status] || caso.status || '—'}</p>
-            </div>
-            <div>
-              <p style={styles.infoLabel}>Fecha de apertura</p>
-              <p style={styles.infoValor}>
-                {caso.fecha_apertura
-                  ? new Date(caso.fecha_apertura).toLocaleDateString('es-CO')
-                  : '—'}
-              </p>
-            </div>
-            {abogado && (
-              <div>
-                <p style={styles.infoLabel}>Abogado a cargo</p>
-                <p style={styles.infoValor}>{abogado}</p>
-              </div>
-            )}
-            {juzgado && (
-              <div>
-                <p style={styles.infoLabel}>Despacho judicial</p>
-                <p style={styles.infoValor}>{juzgado}</p>
-              </div>
-            )}
-          </div>
+        <div className="bloque-print">
+          <h3 style={{ ...styles.seccionTitulo, marginTop: 0 }}>Datos del proceso</h3>
+          <table className="tabla-informe" style={styles.ficha}>
+            <tbody>
+              {filasDatos.map(([etiqueta, valor]) => (
+                <tr key={etiqueta}>
+                  <th style={styles.fichaTh}>{etiqueta}</th>
+                  <td style={styles.fichaTd}>{valor}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
 
         {opciones.descripcion && hayDescripcion && (
           <div style={styles.descBox} className="bloque-print">
             <p style={styles.descLabel}>Descripción del caso</p>
-            <p style={styles.descTexto}>{caso.descripcion.trim()}</p>
+            <p style={styles.descTexto} className="pdf-texto">{caso.descripcion.trim()}</p>
+          </div>
+        )}
+
+        {opciones.sujetos && (
+          <div>
+            <h3 style={styles.seccionTitulo}>Sujetos procesales</h3>
+            {partesVisibles.length === 0 ? (
+              <p style={styles.empty}>Sin sujetos registrados.</p>
+            ) : (
+              <table className="tabla-informe" style={styles.tabla}>
+                <thead>
+                  <tr>
+                    <th style={{ ...styles.tablaTh, width: '180px' }}>Tipo</th>
+                    <th style={styles.tablaTh}>Nombre o razón social</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {partesVisibles.map((parte) => (
+                    <tr key={parte.id} className="act-fila-print">
+                      <td style={styles.tablaTd}>{parte.tipo}</td>
+                      <td style={styles.tablaTd}>{parte.nombre}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        )}
+
+        {opciones.documentos && (
+          <div>
+            <h3 style={styles.seccionTitulo}>Documentos del proceso</h3>
+            {docsVisibles.length === 0 ? (
+              <p style={styles.empty}>Sin documentos del proceso.</p>
+            ) : (
+              <table className="tabla-informe" style={styles.tabla}>
+                <colgroup>
+                  <col style={{ width: '92px' }} />
+                  <col />
+                  <col style={{ width: '108px' }} />
+                </colgroup>
+                <thead>
+                  <tr>
+                    <th style={styles.tablaTh}>Fecha del documento</th>
+                    <th style={styles.tablaTh}>Documento</th>
+                    <th style={styles.tablaTh}>Fecha de registro</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {docsVisibles.map((doc) => (
+                    <tr key={doc.id} className="doc-fila-print">
+                      <td style={styles.tablaFechaLinea}>{fechaCorta(doc.creado_en) ? `${fechaCorta(doc.creado_en)}\n(registro)` : ''}</td>
+                      <td style={styles.tablaTd}>{doc.nombre}</td>
+                      <td style={styles.tablaFecha}>{fechaHora(doc.creado_en)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        )}
+
+        {opciones.resumen !== false && etapas.length > 0 && (
+          <div>
+            <h3 style={styles.seccionTitulo}>Resumen de etapas</h3>
+            {etapasResumen.length === 0 ? (
+              <p style={styles.empty}>Las etapas todavía no tienen fecha ni nota.</p>
+            ) : (
+            <table className="tabla-informe" style={styles.tabla}>
+              <colgroup>
+                <col style={{ width: '168px' }} />
+                <col style={{ width: '96px' }} />
+                <col style={{ width: '84px' }} />
+                <col />
+              </colgroup>
+              <thead>
+                <tr>
+                  <th style={styles.tablaTh}>Etapa</th>
+                  <th style={styles.tablaTh}>Fecha</th>
+                  <th style={styles.tablaTh}>Estado</th>
+                  <th style={styles.tablaTh}>Nota</th>
+                </tr>
+              </thead>
+              <tbody>
+                {etapasResumen.map((etapa) => (
+                  <tr key={etapa.id} className="act-fila-print">
+                    <td style={styles.tablaTd}>{etapa.nombre}</td>
+                    <td style={styles.tablaFechaLinea}>
+                      {fechaCorta(etapa.fecha) || '—'}
+                      {etapa.termino ? `\nTérmino ${fechaCorta(etapa.termino)}` : ''}
+                    </td>
+                    <td style={styles.tablaTd}>{etapa.estado}</td>
+                    <td style={styles.tablaTd}>{etapa.nota || '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            )}
           </div>
         )}
 
         {opciones.situacion && textoSituacion && (
           <div style={styles.situacionBox} className="bloque-print">
             <p style={styles.situacionLabel}>Situación actual</p>
-            <p style={styles.situacionTexto}>{textoSituacion}</p>
+            <p style={styles.situacionTexto} className="pdf-texto">{textoSituacion}</p>
           </div>
         )}
 
@@ -1020,38 +1565,6 @@ export default function InformeCliente({ casoId, autorId = null, onClose }) {
         </div>
         )}
 
-        {opciones.cronologia && entradasVisibles.length > 0 && (
-          <>
-            <h3 style={styles.sectionTitle}>Actuaciones del proceso</h3>
-            <div style={styles.cronoList}>
-              {entradasVisibles.map((entrada, indice) => (
-                <div
-                  key={entrada.id}
-                  style={{
-                    ...styles.cronoRow,
-                    borderBottom: indice === entradasVisibles.length - 1 ? 'none' : '1px solid #eef1f4',
-                  }}
-                  className="crono-row-print"
-                >
-                  <p style={styles.cronoFecha}>{formatearFecha(entrada.fecha) || 'Sin fecha'}</p>
-                  <div style={{ minWidth: 0 }}>
-                    <p style={styles.cronoEtiqueta}>{entrada.etiqueta}</p>
-                    <p style={styles.cronoTexto}>{entrada.titulo}</p>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </>
-        )}
-        {opciones.cronologia && entradas.length === 0 && (
-          <>
-            <h3 style={styles.sectionTitle}>Actuaciones del proceso</h3>
-            <p style={styles.empty}>
-              El proceso fue aperturado. Cada tarea, nota, actuación o archivo que se registre queda debajo del anterior.
-            </p>
-          </>
-        )}
-
         {opciones.audiencia && proximaAudiencia && (
           <>
             <h3 style={styles.sectionTitle}>Próxima audiencia</h3>
@@ -1069,6 +1582,51 @@ export default function InformeCliente({ casoId, autorId = null, onClose }) {
               </div>
             </div>
           </>
+        )}
+
+        {opciones.cronologia && (
+          <div>
+            <h3 style={styles.seccionTitulo}>Historial de actuaciones y registros</h3>
+            <p style={styles.historialNota}>
+              Ordenado por la fecha y hora de registro. La etapa indica dónde se creó el registro.
+            </p>
+            {entradasVisibles.length === 0 ? (
+              <p style={styles.empty}>Sin registros.</p>
+            ) : (
+              <table className="tabla-informe" style={styles.tabla}>
+                <colgroup>
+                  <col style={{ width: '108px' }} />
+                  <col style={{ width: '78px' }} />
+                  <col style={{ width: '140px' }} />
+                  <col style={{ width: '84px' }} />
+                  <col />
+                </colgroup>
+                <thead>
+                  <tr>
+                    <th style={styles.tablaTh}>Fecha de registro</th>
+                    <th style={styles.tablaTh}>Fecha judicial</th>
+                    <th style={styles.tablaTh}>Etapa de origen</th>
+                    <th style={styles.tablaTh}>Tipo</th>
+                    <th style={styles.tablaTh}>Descripción</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {entradasVisibles.map((entrada) => (
+                    <tr key={entrada.id} className="act-fila-print">
+                      <td style={styles.tablaFecha}>{fechaHora(entrada.registro) || '—'}</td>
+                      <td style={styles.tablaFecha}>{textoFechaJudicial(entrada)}</td>
+                      <td style={styles.tablaTd}>{entrada.etapaOrigen || '—'}</td>
+                      <td style={styles.tablaTd}>{entrada.tipo}</td>
+                      <td style={styles.tablaTd}>
+                        {entrada.anotacion}
+                        {entrada.finTermino ? `\nTérmino: ${fechaCorta(entrada.finTermino)}` : ''}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
         )}
 
         <div style={styles.footer} className="pdf-omit">
@@ -1091,6 +1649,7 @@ export default function InformeCliente({ casoId, autorId = null, onClose }) {
 
       <style>{`
         .print-only { display: none; }
+        .tabla-informe thead { display: table-header-group; }
         .informe-shell-body { display: flex; min-height: 0; flex: 1; }
         .informe-panel { width: 312px; flex-shrink: 0; }
         @media (max-width: 860px) {
@@ -1117,7 +1676,7 @@ const styles = {
     backgroundColor: '#eef1f4',
     borderRadius: '16px',
     width: '100%',
-    maxWidth: '1120px',
+    maxWidth: '1360px',
     height: 'calc(100vh - 32px)',
     display: 'flex',
     flexDirection: 'column',
@@ -1335,7 +1894,7 @@ const styles = {
   },
   previewLabel: {
     margin: '0 auto 8px',
-    maxWidth: '720px',
+    maxWidth: '1000px',
     fontSize: '11px',
     fontWeight: 700,
     letterSpacing: '0.08em',
@@ -1347,7 +1906,7 @@ const styles = {
     borderRadius: '12px',
     padding: '28px',
     width: '100%',
-    maxWidth: '720px',
+    maxWidth: '1000px',
     margin: '0 auto',
     boxShadow: '0 8px 28px rgba(26,26,46,0.08)',
   },
@@ -1478,6 +2037,87 @@ const styles = {
   progresoSub: { fontSize: '12px', color: '#8a94a6', marginTop: '6px', marginBottom: 0, textAlign: 'justify' },
 
   sectionTitle: { fontSize: '15px', fontWeight: 700, color: '#1a1a2e', margin: '0 0 14px' },
+  seccionTitulo: {
+    fontSize: '14px',
+    fontWeight: 700,
+    color: '#1a1a2e',
+    margin: '18px 0 8px',
+    paddingBottom: '4px',
+    borderBottom: '2px solid #1a1a2e',
+  },
+  historialNota: {
+    margin: '0 0 8px',
+    fontSize: '11px',
+    color: '#636e72',
+    lineHeight: 1.4,
+  },
+  ficha: {
+    width: '100%',
+    borderCollapse: 'collapse',
+    margin: '0 0 8px',
+  },
+  fichaTh: {
+    width: '190px',
+    textAlign: 'left',
+    fontSize: '12px',
+    fontWeight: 700,
+    color: '#1a1a2e',
+    padding: '6px 12px 6px 0',
+    borderBottom: '1px solid #e8ecf0',
+    verticalAlign: 'top',
+  },
+  fichaTd: {
+    fontSize: '12px',
+    color: '#2d3436',
+    padding: '6px 0',
+    borderBottom: '1px solid #e8ecf0',
+    verticalAlign: 'top',
+  },
+  tabla: {
+    width: '100%',
+    borderCollapse: 'collapse',
+    tableLayout: 'fixed',
+    margin: '0 0 8px',
+  },
+  tablaTh: {
+    textAlign: 'left',
+    backgroundColor: '#f4f6f8',
+    color: '#1a1a2e',
+    fontWeight: 700,
+    fontSize: '10px',
+    lineHeight: 1.3,
+    padding: '6px',
+    border: '1px solid #d5dbe3',
+    verticalAlign: 'bottom',
+  },
+  tablaTd: {
+    fontSize: '10px',
+    color: '#2d3436',
+    padding: '5px 6px',
+    border: '1px solid #e6e9ee',
+    verticalAlign: 'top',
+    lineHeight: 1.35,
+    wordBreak: 'break-word',
+    overflowWrap: 'anywhere',
+    whiteSpace: 'pre-wrap',
+  },
+  tablaFecha: {
+    fontSize: '10px',
+    color: '#2d3436',
+    padding: '5px 6px',
+    border: '1px solid #e6e9ee',
+    verticalAlign: 'top',
+    whiteSpace: 'nowrap',
+  },
+  tablaFechaLinea: {
+    fontSize: '10px',
+    color: '#2d3436',
+    padding: '5px 6px',
+    border: '1px solid #e6e9ee',
+    verticalAlign: 'top',
+    lineHeight: 1.35,
+    whiteSpace: 'pre-line',
+  },
 
   timeline: { display: 'flex', flexDirection: 'column', gap: '10px', marginBottom: '22px' },
   timelineItem: { display: 'flex', gap: '12px', alignItems: 'flex-start' },
